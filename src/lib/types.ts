@@ -1,3 +1,5 @@
+import type { RuleIconKey } from './rule-icon-catalog'
+
 export type MatchTarget = 'url' | 'title' | 'domain'
 export type MatchMode = 'contains' | 'regex' | 'equals'
 export type RuleScope = 'currentWindow' | 'allWindows'
@@ -27,6 +29,8 @@ export interface RuleCondition {
 export interface AutoGroupRule {
   id: string
   name: string
+  /** Only manual choices are stored. An absent icon follows the rule's content. */
+  icon?: RuleIconKey
   enabled: boolean
   target: MatchTarget
   mode: MatchMode
@@ -78,22 +82,17 @@ export interface AiGroupingSettings {
   sendUrls: boolean
   sendTitles: boolean
   sendPageContext: boolean
+  articleOrigins: string[]
+  groupMinTabs: number
   includeGroupedTabs: boolean
   scope: RuleScope
   customPrompt: string
 }
 
 export interface AiGroupingPageContext {
-  title?: string
-  canonicalUrl?: string
   description?: string
-  ogTitle?: string
-  ogDescription?: string
-  ogSiteName?: string
-  twitterTitle?: string
-  twitterDescription?: string
-  language?: string
   headings?: string[]
+  excerpt?: string
 }
 
 export interface AiGroupingTabInput {

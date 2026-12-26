@@ -46,7 +46,7 @@ export function isValidRegex(pattern: string): boolean {
   })
 }
 
-function getConditionValue(condition: Pick<RuleCondition, 'target'>, tab: chrome.tabs.Tab) {
+export function getConditionValue(condition: Pick<RuleCondition, 'target'>, tab: Pick<chrome.tabs.Tab, 'title' | 'url'>) {
   if (condition.target === 'domain') return getDomain(tab.url)
   return condition.target === 'title' ? tab.title ?? '' : tab.url ?? ''
 }
@@ -77,7 +77,7 @@ function isDefaultRule(rule: AutoGroupRule) {
   return DEFAULT_RULE_IDS.has(rule.id)
 }
 
-function getRuleMinimumTabs(rule: AutoGroupRule, defaultMinimumTabs: number) {
+export function getRuleMinimumTabs(rule: AutoGroupRule, defaultMinimumTabs: number) {
   if (typeof rule.minTabs === 'number') return normalizeGroupMinTabs(rule.minTabs)
   return isDefaultRule(rule) ? normalizeGroupMinTabs(defaultMinimumTabs) : 1
 }
@@ -527,7 +527,7 @@ export async function ungroupFallbackGroupsBelowThreshold(
   rules: AutoGroupRule[],
   tabs: chrome.tabs.Tab[],
   minimumTabs: number,
-  ruleEligibility: RuleEligibility = new Map(),
+  ruleEligibility = getRuleEligibility(rules, tabs, minimumTabs),
 ): Promise<number> {
   const normalizedMinimumTabs = normalizeGroupMinTabs(minimumTabs)
   const alwaysManagedGroupTitles = new Set(

@@ -1,3 +1,6 @@
+import { sitePattern } from './lib/ai/context'
+import { getBaseUrl } from './lib/ai/provider'
+import { planCoverage, requestAiPlan } from './lib/ai/plan-request'
 import { StrictMode, useCallback, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -83,14 +86,14 @@ function TabIcon({ tab, className = '' }: { tab: TabSnapshot; className?: string
 
   if (tab.favIconUrl && !failed) {
     return (
-      <span className={`flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-md bg-zinc-800 ring-1 ring-white/10 ${className}`}>
-        <img src={tab.favIconUrl} alt="" className="h-4 w-4" onError={() => setFailed(true)} />
+      <span className={`flex h-[var(--pop-tab-icon)] w-[var(--pop-tab-icon)] shrink-0 items-center justify-center overflow-hidden rounded-md bg-zinc-800 ring-1 ring-white/10 ${className}`}>
+        <img src={tab.favIconUrl} alt="" className="h-[var(--pop-tab-icon-inner)] w-[var(--pop-tab-icon-inner)]" onError={() => setFailed(true)} />
       </span>
     )
   }
 
   return (
-    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-zinc-800 text-[10px] font-semibold text-zinc-500 ring-1 ring-white/10 ${className}`}>
+    <span className={`flex h-[var(--pop-tab-icon)] w-[var(--pop-tab-icon)] shrink-0 items-center justify-center rounded-md bg-zinc-800 text-[10px] font-semibold text-zinc-500 ring-1 ring-white/10 ${className}`}>
       {getTabFallbackLabel(tab)}
     </span>
   )
@@ -110,6 +113,8 @@ export function Popup() {
   const [languageMode, setLanguageMode] = useState<LanguageMode>('system')
   const [preferences, setPreferences] = useState<Preferences | null>(null)
   const [aiSettings, setAiSettings] = useState<AiGroupingSettings | null>(null)
+  const [aiCoverage, setAiCoverage] = useState('')
+  const [aiSkipped, setAiSkipped] = useState(false)
   const [aiPlan, setAiPlan] = useState<AiGroupingPlan | null>(null)
   const [saveAiPlanAsRules, setSaveAiPlanAsRules] = useState(false)
   const [lastHibernateResult, setLastHibernateResult] = useState<HibernateResult | undefined>()
@@ -273,7 +278,7 @@ export function Popup() {
   }
 
   function formatOrganizeStatus(
-    response: { ok?: boolean; checked?: number; changed?: number; consolidated?: number; deduplicated?: { closed: number }; hibernated?: HibernateResult; error?: string },
+    response: { ok?: boolean; checked?: number; ungroupedBefore?: number; changed?: number; consolidated?: number; deduplicated?: { closed: number }; hibernated?: HibernateResult; error?: string },
   ) {
     if (!response?.ok) return response?.error ?? t.failed
     const closed = response.deduplicated?.closed ?? 0
@@ -299,6 +304,9 @@ export function Popup() {
         .replace('{checked}', String(checked))
         .replace('{changed}', String(changed))
         .replace('{groups}', String(consolidated))
+    }
+    if (changed === 0 && response.ungroupedBefore && aiSettings?.enabled) {
+      return t.rulesNoChanges.replace('{checked}', String(checked)).replace('{remaining}', String(response.ungroupedBefore))
     }
     return t.organized
       .replace('{checked}', String(checked))
@@ -346,8 +354,9 @@ export function Popup() {
     setAiPlan(null)
     try {
       if (aiSettings?.provider === 'compatible') {
-        const origin = new URL(aiSettings.baseUrl).origin
-        const granted = await chrome.permissions.request({ origins: [`${origin}/*`] })
+        const base = getBaseUrl(aiSettings)
+        if (!base) return setAiError(t.aiProviderIssues.invalidUrl)
+        const granted = await chrome.permissions.request({ origins: [sitePattern(base)] })
         if (!granted) {
           setAiError(t.aiPermissionDenied)
           return
@@ -365,16 +374,18 @@ export function Popup() {
           }
         })
       }
-      const response = await chrome.runtime.sendMessage({ type: 'TABWEAVE_AI_GROUPING_PLAN' })
+      const response = await requestAiPlan(aiSettings ?? await getAiGroupingSettings())
       if (!response?.ok) {
         setAiError(response?.error ?? t.failed)
         return
       }
       const plan = response.plan as AiGroupingPlan
+      setAiSkipped(Boolean(response.skipped))
+      setAiCoverage(planCoverage(t, response))
       setAiPlan(plan)
       setSaveAiPlanAsRules(false)
       setCollapsedAiGroups(Object.fromEntries(plan.groups.map((group, index) => [`${index}-${group.tabIds.join('-')}`, index !== 0])))
-      setMessage(t.aiPlanReady.replace('{groups}', String(plan.groups.length)).replace('{checked}', String(response.checked ?? 0)))
+      setMessage(response.skipped ? t.aiInsufficient : t.aiPlanReady.replace('{groups}', String(plan.groups.length)).replace('{checked}', String(response.checked ?? 0)))
     } catch (error) {
       setAiError(error instanceof Error ? error.message : t.aiChromeBuiltInUnavailable)
     } finally {
@@ -511,7 +522,7 @@ export function Popup() {
   const t = getMessages(languageMode)
   const controlsReady = Boolean(preferences)
   const deduplicateOnOrganize = preferences?.deduplicateOnOrganize ?? false
-  const organizeLabel = t.organize
+  const organizeLabel = aiSettings?.enabled ? t.organizeByRules : t.organize
   const aiVisible = Boolean(aiSettings?.enabled)
   const aiUsesChromeBuiltIn = isChromeBuiltInAiProvider(aiSettings?.provider)
   const aiHasApiKey = Boolean(aiSettings?.apiKey.split(/[,\n]/).some((key) => key.trim()))
@@ -631,7 +642,7 @@ export function Popup() {
                     type="button"
                     onClick={() => void setAllGroupsCollapsed(!hasCollapsedGroups)}
                     disabled={snapshot.groups.length === 0}
-                    className="rounded-lg px-2 py-1 text-xs text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-35"
+                    className="rounded-lg px-[var(--pop-inline-action-x)] py-[var(--pop-inline-action-y)] text-xs text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-35"
                   >
                     {hasCollapsedGroups ? t.expandAllGroups : t.collapseAllGroups}
                   </button>
@@ -639,7 +650,7 @@ export function Popup() {
                 </div>
               </div>
               {snapshot.groups.length === 0 ? (
-                <div className="px-2.5"><EmptyState title={t.noGroups} description={t.noGroupsDesc} /></div>
+                <div className="px-2.5"><EmptyState title={t.noGroups} description={aiReady ? t.noGroupsAI : t.noGroupsDesc} /></div>
               ) : (
                 <div className="space-y-[var(--pop-list-gap)] px-[var(--pop-list-x)]">
                   {snapshot.groups.map((group) => (
@@ -656,7 +667,7 @@ export function Popup() {
                         <button
                           type="button"
                           onClick={() => void ungroupGroup(group.tabs.map((tab) => tab.id))}
-                          className="shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200"
+                          className="shrink-0 whitespace-nowrap rounded-lg px-[var(--pop-inline-action-x)] py-[var(--pop-inline-action-y)] text-xs text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200"
                           title={t.ungroupGroup}
                         >
                           {t.ungroupGroup}
@@ -664,7 +675,7 @@ export function Popup() {
                         <button
                           type="button"
                           onClick={() => void closeGroup(group.tabs.map((tab) => tab.id))}
-                          className="shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-zinc-500 transition hover:bg-red-500/10 hover:text-red-300"
+                          className="shrink-0 whitespace-nowrap rounded-lg px-[var(--pop-inline-action-x)] py-[var(--pop-inline-action-y)] text-xs text-zinc-500 transition hover:bg-red-500/10 hover:text-red-300"
                           title={t.closeGroup}
                         >
                           {t.close}
@@ -672,7 +683,7 @@ export function Popup() {
                       </div>
                       <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${group.collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'}`}>
                         <div className="min-h-0 overflow-hidden">
-                          <div className="mt-3 space-y-1.5">
+                          <div className="mt-[var(--pop-nested-list-top)] space-y-[var(--pop-nested-list-gap)]">
                             {group.tabs.slice(0, 5).map((tab) => (
                               <div key={tab.id} className="flex items-center gap-1 rounded-[var(--pop-row-r)] px-[var(--pop-tab-row-x)] py-[var(--pop-tab-row-y)] hover:bg-white/5">
                                 <button onClick={() => activateTab(tab.id)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
@@ -682,7 +693,7 @@ export function Popup() {
                                     <span className="block truncate text-[11px] text-zinc-600">{tab.url}</span>
                                   </span>
                                 </button>
-                                <button onClick={() => closeTab(tab.id)} className="shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] text-zinc-600 transition hover:bg-red-500/10 hover:text-red-300" title={t.closeTab}>
+                                <button onClick={() => closeTab(tab.id)} className="shrink-0 whitespace-nowrap rounded-md px-[var(--pop-close-action-x)] py-[var(--pop-close-action-y)] text-[11px] text-zinc-600 transition hover:bg-red-500/10 hover:text-red-300" title={t.closeTab}>
                                   {t.close}
                                 </button>
                               </div>
@@ -705,7 +716,7 @@ export function Popup() {
                     type="button"
                     onClick={() => setSelected(allUngroupedSelected ? [] : ungroupedTabIds)}
                     disabled={ungroupedTabIds.length === 0}
-                    className="rounded-lg px-2 py-1 text-xs text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="rounded-lg px-[var(--pop-inline-action-x)] py-[var(--pop-inline-action-y)] text-xs text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {allUngroupedSelected ? t.clearSelection : t.selectAllTabs}
                   </button>
@@ -727,7 +738,7 @@ export function Popup() {
                       <div className="truncate text-xs font-medium text-zinc-200">{tab.title}</div>
                       <div className="truncate text-[11px] text-zinc-600">{tab.url}</div>
                     </button>
-                    <button type="button" onClick={() => closeTab(tab.id)} className="shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] text-zinc-600 transition hover:bg-red-500/10 hover:text-red-300" title={t.closeTab}>
+                    <button type="button" onClick={() => closeTab(tab.id)} className="shrink-0 whitespace-nowrap rounded-md px-[var(--pop-close-action-x)] py-[var(--pop-close-action-y)] text-[11px] text-zinc-600 transition hover:bg-red-500/10 hover:text-red-300" title={t.closeTab}>
                       {t.close}
                     </button>
                   </div>
@@ -854,7 +865,7 @@ export function Popup() {
                         {t.aiPlanTabCount.replace('{count}', String(aiPlanTabCount))}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs leading-5 text-zinc-500">{t.aiPlanDesc}</p>
+                    <p className="mt-1 text-xs leading-5 text-zinc-500">{aiCoverage}</p>
                   </div>
                   <button
                     type="button"
@@ -875,7 +886,7 @@ export function Popup() {
 
               <div className="ai-plan-scroll soft-scrollbar scroll-mask-y-8 min-h-0 flex-1 space-y-[var(--pop-list-gap)] overflow-auto px-[var(--pop-modal-x)] py-[var(--pop-modal-y)]">
                 {aiPlan.groups.length === 0 ? (
-                  <div className="rounded-[var(--pop-card-r)] bg-white/[0.04] px-[var(--pop-modal-x)] py-8 text-center text-sm text-zinc-500 ring-1 ring-white/10">{t.aiNoPlan}</div>
+                  <div className="rounded-[var(--pop-card-r)] bg-white/[0.04] px-[var(--pop-modal-x)] py-8 text-center text-sm text-zinc-500 ring-1 ring-white/10">{aiSkipped ? t.aiInsufficient : t.aiNoPlan}</div>
                 ) : (
                   aiPlan.groups.map((group, groupIndex) => {
                     const groupKey = getAiPlanGroupKey(groupIndex)
@@ -921,7 +932,7 @@ export function Popup() {
                           <button
                             type="button"
                             onClick={() => cancelAiPlanGroup(groupIndex)}
-                            className="ai-plan-card-action shrink-0 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200 light:hover:bg-zinc-100/90 light:hover:text-violet-600"
+                            className="ai-plan-card-action shrink-0 whitespace-nowrap rounded-lg px-[var(--pop-inline-action-x)] py-[var(--pop-inline-action-y)] text-xs text-zinc-500 transition hover:bg-white/5 hover:text-zinc-200 light:hover:bg-zinc-100/90 light:hover:text-violet-600"
                           >
                             {t.cancel}
                           </button>
@@ -929,12 +940,12 @@ export function Popup() {
                         {group.reason && <div className="mt-1 px-2 text-xs leading-5 text-zinc-600">{group.reason}</div>}
                         <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'}`}>
                           <div className="min-h-0 overflow-hidden">
-                            <div className="mt-3 space-y-1.5">
+                            <div className="mt-[var(--pop-nested-list-top)] space-y-[var(--pop-nested-list-gap)]">
                               {group.tabIds.map((tabId) => {
                                 const tab = tabsById.get(tabId)
                                 return (
                                   <div key={tabId} className="ai-plan-tab-row flex items-center gap-2 rounded-[var(--pop-row-r)] px-[var(--pop-tab-row-x)] py-[var(--pop-tab-row-y)] hover:bg-white/5 light:hover:bg-zinc-100/90">
-                                    {tab ? <TabIcon tab={tab} /> : <span className="h-5 w-5 shrink-0 rounded-md bg-zinc-800 ring-1 ring-white/10" aria-hidden="true" />}
+                                    {tab ? <TabIcon tab={tab} /> : <span className="h-[var(--pop-tab-icon)] w-[var(--pop-tab-icon)] shrink-0 rounded-md bg-zinc-800 ring-1 ring-white/10" aria-hidden="true" />}
                                     <span className="min-w-0 flex-1">
                                       <span className="block truncate text-xs font-medium text-zinc-300">{tab?.title ?? `Tab ${tabId}`}</span>
                                       <span className="block truncate text-[11px] text-zinc-600">{tab?.url ?? String(tabId)}</span>
@@ -942,7 +953,7 @@ export function Popup() {
                                     <button
                                       type="button"
                                       onClick={() => removeAiPlanTab(groupIndex, tabId)}
-                                      className="ai-plan-card-action shrink-0 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] text-zinc-600 transition hover:bg-white/5 hover:text-zinc-200 light:hover:bg-zinc-100/90 light:hover:text-violet-600"
+                                      className="ai-plan-card-action shrink-0 whitespace-nowrap rounded-md px-[var(--pop-close-action-x)] py-[var(--pop-close-action-y)] text-[11px] text-zinc-600 transition hover:bg-white/5 hover:text-zinc-200 light:hover:bg-zinc-100/90 light:hover:text-violet-600"
                                       title={t.aiRemoveFromPlan}
                                     >
                                       {t.cancel}

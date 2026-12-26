@@ -7,9 +7,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     emptyOutDir: true,
+    license: { fileName: 'licenses/dependencies.md' },
     rollupOptions: {
       input: {
-        popup: resolve(__dirname, 'popup.html'),
         sidepanel: resolve(__dirname, 'sidepanel.html'),
         newtab: resolve(__dirname, 'newtab.html'),
         options: resolve(__dirname, 'options.html'),

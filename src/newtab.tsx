@@ -1,3 +1,6 @@
+import { sitePattern } from './lib/ai/context'
+import { getBaseUrl } from './lib/ai/provider'
+import { planCoverage, requestAiPlan } from './lib/ai/plan-request'
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AnimatePresence, motion } from 'framer-motion'
@@ -18,7 +21,7 @@ import {
   getCurrentWindowSnapshot,
   queryTabsByScope,
 } from './lib/grouping'
-import type { AiGroupingPlan, ChromeGroupColor, GroupSnapshot, Preferences, SessionSnapshot, SessionSnapshotTab, SnoozeItem, TabSnapshot, WindowSnapshot } from './lib/types'
+import type { AiGroupingPlan, AiGroupingSettings, ChromeGroupColor, GroupSnapshot, Preferences, SessionSnapshot, SessionSnapshotTab, SnoozeItem, TabSnapshot, WindowSnapshot } from './lib/types'
 import { EmptyState, GhostButton, PrimaryButton, TextInput } from './components/ui'
 import { isChromeBuiltInAiProvider, prepareChromeBuiltInAi } from './lib/ai/chrome-built-in'
 
@@ -462,7 +465,7 @@ export function UngroupedCard({
   onOpen: (tabId: number) => void
   onCloseTab: (tabId: number) => void
   onSnoozeTab?: (tabId: number) => void
-  onAiOrganize: () => void
+  onAiOrganize?: () => void
   aiBusy: boolean
   dragging: boolean
   showTabDropPlaceholder: boolean
@@ -491,14 +494,16 @@ export function UngroupedCard({
           <p className="text-[11px] text-zinc-500">{t.newTabRecentFirst}</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onAiOrganize}
-            disabled={aiBusy}
-            className="rounded-lg px-2 py-1 text-[11px] font-semibold text-violet-300 transition hover:bg-violet-500/10 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {aiBusy ? 'AI…' : t.aiOrganize}
-          </button>
+          {onAiOrganize && (
+            <button
+              type="button"
+              onClick={onAiOrganize}
+              disabled={aiBusy}
+              className="rounded-lg px-2 py-1 text-[11px] font-semibold text-violet-300 transition hover:bg-violet-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {aiBusy ? 'AI…' : t.aiOrganize}
+            </button>
+          )}
           <span className="rounded-full bg-white/[0.08] px-2.5 py-0.5 text-xs font-semibold text-zinc-400 ring-1 ring-white/10 tabular-nums">
             {tabs.length}
           </span>
@@ -1231,7 +1236,6 @@ function SnapshotDetailView({ snapshot, onRestore, onDelete, onUpdate, t }: {
               tabs={localWindow.ungroupedTabs}
               onOpen={(tabId) => openTab(tabId)}
               onCloseTab={(tabId) => closeTab(tabId)}
-              onAiOrganize={() => undefined}
               aiBusy={false}
               dragging={Boolean(draggingTabId)}
               showTabDropPlaceholder={draggingTabId !== null && (overTabDropId === 'ungrouped' || overTabTarget?.type === 'ungrouped')}
@@ -1448,6 +1452,7 @@ export function SnoozeModal({
 
 export function NewTab() {
   const [preferences, setPreferences] = useState<Preferences | null>(null)
+  const [aiSettings, setAiSettings] = useState<AiGroupingSettings | null>(null)
   const [snapshot, setSnapshot] = useState<WindowSnapshot>({ groups: [], ungroupedTabs: [] })
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -1466,7 +1471,8 @@ export function NewTab() {
   const [pendingGroups, setPendingGroups] = useState<PendingGroup[]>([])
   const [aiBusy, setAiBusy] = useState(false)
   const [aiPlan, setAiPlan] = useState<AiGroupingPlan | null>(null)
-  const [aiPlanChecked, setAiPlanChecked] = useState(0)
+  const [aiCoverage, setAiCoverage] = useState('')
+  const [aiSkipped, setAiSkipped] = useState(false)
   const [saveAiPlanAsRules, setSaveAiPlanAsRules] = useState(false)
   const [collapsedAiGroups, setCollapsedAiGroups] = useState<Record<string, boolean>>({})
   const [message, setMessage] = useState('')
@@ -1688,18 +1694,20 @@ export function NewTab() {
     if (!restoreTarget || !runtimeAvailable()) return
     const snapshotId = restoreTarget.id
     setRestoreTarget(null)
-    await chrome.runtime.sendMessage({ type: 'TABWEAVE_RESTORE_SNAPSHOT', snapshotId })
-    await deleteSnapshot(snapshotId)
+    const response = await chrome.runtime.sendMessage({ type: 'TABWEAVE_RESTORE_SNAPSHOT', snapshotId })
+    if (response?.ok) await deleteSnapshot(snapshotId)
+    else setMessage(t.newTabRestoreFailed)
     setActiveTabId('dashboard')
     await refresh()
-  }, [restoreTarget, refresh, deleteSnapshot])
+  }, [restoreTarget, refresh, deleteSnapshot, t.newTabRestoreFailed])
 
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const loadedPreferences = await getPreferences()
+      const [loadedPreferences, loadedAi] = await Promise.all([getPreferences(), getAiGroupingSettings()])
       if (cancelled) return
       setPreferences(loadedPreferences)
+      setAiSettings(loadedAi)
       applyTheme(loadedPreferences.themeMode)
       await refresh()
       await refreshSnoozedTabs()
@@ -1719,6 +1727,9 @@ export function NewTab() {
           setPreferences(nextPreferences)
           applyTheme(nextPreferences.themeMode)
         })
+      }
+      if (areaName === 'local' && changes[STORAGE_KEYS.aiGroupingSettings]) {
+        void getAiGroupingSettings().then(setAiSettings)
       }
       if (areaName === 'local' && changes[STORAGE_KEYS.snoozedTabs]) {
         void refreshSnoozedTabs()
@@ -1882,10 +1893,15 @@ export function NewTab() {
   }
 
   async function aiOrganizeNow() {
-    if (aiBusy) return
+    if (aiBusy || !aiSettings?.enabled) return
     setAiBusy(true)
     try {
-      const aiSettings = await getAiGroupingSettings()
+      if (aiSettings.provider === 'compatible') {
+        const base = getBaseUrl(aiSettings)
+        if (!base) return setMessage(t.aiProviderIssues.invalidUrl)
+        const granted = await chrome.permissions.request({ origins: [sitePattern(base)] })
+        if (!granted) return setMessage(t.aiPermissionDenied)
+      }
       if (isChromeBuiltInAiProvider(aiSettings.provider)) {
         setMessage(t.aiChromeBuiltInPreparing)
         await prepareChromeBuiltInAi((progress) => {
@@ -1898,13 +1914,14 @@ export function NewTab() {
           }
         })
       }
-      const planResponse = await chrome.runtime.sendMessage({ type: 'TABWEAVE_AI_GROUPING_PLAN' })
+      const planResponse = await requestAiPlan(aiSettings)
       if (!planResponse?.ok || !planResponse.plan) {
         setMessage(planResponse?.error ?? t.aiNoPlan)
         return
       }
       setAiPlan(planResponse.plan)
-      setAiPlanChecked(planResponse.checked ?? 0)
+      setAiSkipped(Boolean(planResponse.skipped))
+      setAiCoverage(planCoverage(t, planResponse))
       setSaveAiPlanAsRules(false)
       setCollapsedAiGroups({})
     } catch (error) {
@@ -2062,7 +2079,7 @@ export function NewTab() {
     <main className="newtab-surface min-h-screen overflow-x-hidden bg-[radial-gradient(circle_at_12%_0%,rgba(34,211,238,.12),transparent_30%),radial-gradient(circle_at_80%_0%,rgba(139,92,246,.16),transparent_34%),#09090b] px-6 pb-7 pt-[12vh] text-zinc-100 antialiased light:bg-[radial-gradient(circle_at_12%_0%,rgba(14,165,233,.12),transparent_30%),radial-gradient(circle_at_80%_0%,rgba(139,92,246,.14),transparent_34%),#f8fafc] sm:px-10 2xl:px-14">
       <div className="w-full">
         <header className="mx-auto max-w-3xl">
-          {preferences?.newTabShowSearch && (
+          {preferences && (
             <form onSubmit={submitSearch} className="overflow-hidden rounded-full bg-[rgba(32,32,36,.85)] shadow-[0_2px_8px_rgba(0,0,0,.36),0_0_0_1px_rgba(255,255,255,.08)] transition-shadow focus-within:shadow-[0_3px_14px_rgba(0,0,0,.44),0_0_0_1px_rgba(255,255,255,.12)] light:bg-white/95 light:shadow-[0_2px_8px_rgba(60,64,67,.18),0_1px_3px_rgba(60,64,67,.12)] light:focus-within:shadow-[0_3px_12px_rgba(60,64,67,.2),0_1px_4px_rgba(60,64,67,.12)]">
               <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center">
                 <input
@@ -2156,7 +2173,7 @@ export function NewTab() {
               disabled={busy}
               className={`${NEWTAB_CHIP_CLASS} rounded-full px-3 py-1.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-50`}
             >
-              {busy ? t.organizing : t.organize}
+              {busy ? t.organizing : t.organizeByRules}
             </button>
             <button type="button" onClick={() => void deduplicateNow()} disabled={busy} className={`${NEWTAB_CHIP_CLASS} rounded-full px-3 py-1.5 font-medium transition disabled:cursor-not-allowed disabled:opacity-50`}>
               {t.deduplicateNow}
@@ -2184,12 +2201,6 @@ export function NewTab() {
           </div>
         </section>
 
-        {!preferences?.newTabDashboardEnabled ? (
-          <section className={`${NEWTAB_CARD_CLASS} mt-8 rounded-[28px] p-8 text-center`}>
-            <h2 className="text-xl font-semibold">{t.newTabDashboardHidden}</h2>
-            <p className="mt-2 text-sm text-zinc-500">{t.newTabDashboardHiddenDesc}</p>
-          </section>
-        ) : (
           <DndContext
             sensors={sensors}
             collisionDetection={pointerWithin}
@@ -2263,7 +2274,7 @@ export function NewTab() {
                 onOpen={(tabId) => void activateTab(tabId)}
                 onCloseTab={(tabId) => void closeTab(tabId)}
                 onSnoozeTab={(tabId) => void onSnoozeTab(tabId)}
-                onAiOrganize={() => void aiOrganizeNow()}
+                onAiOrganize={aiSettings?.enabled ? aiOrganizeNow : undefined}
                 aiBusy={aiBusy}
                 dragging={Boolean(draggingTabId)}
                 showTabDropPlaceholder={draggingTabId !== null && (overTabDropId === 'ungrouped' || overTabTarget?.type === 'ungrouped')}
@@ -2284,7 +2295,6 @@ export function NewTab() {
             ) : null}
           </DragOverlay>
           </DndContext>
-        )}
         </>
         )}
 
@@ -2329,7 +2339,7 @@ export function NewTab() {
                           {t.aiPlanTabCount.replace('{count}', String(aiPlanTabCount))}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs leading-5 text-zinc-500">{t.aiPlanReady.replace('{groups}', String(aiPlan.groups.length)).replace('{checked}', String(aiPlanChecked))}</p>
+                      <p className="mt-1 text-xs leading-5 text-zinc-500">{aiCoverage}</p>
                     </div>
                     <button
                       type="button"
@@ -2349,7 +2359,7 @@ export function NewTab() {
                 </div>
                 <div className="soft-scrollbar scroll-mask-y-8 min-h-0 flex-1 space-y-3 overflow-auto px-3 py-3">
                   {aiPlan.groups.length === 0 ? (
-                    <div className="rounded-2xl bg-white/[0.04] px-4 py-8 text-center text-sm text-zinc-500 ring-1 ring-white/10">{t.aiNoPlan}</div>
+                    <div className="rounded-2xl bg-white/[0.04] px-4 py-8 text-center text-sm text-zinc-500 ring-1 ring-white/10">{aiSkipped ? t.aiInsufficient : t.aiNoPlan}</div>
                   ) : (
                     aiPlan.groups.map((group, groupIndex) => {
                       const collapsed = Boolean(collapsedAiGroups[String(groupIndex)])

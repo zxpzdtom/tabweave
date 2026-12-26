@@ -56,7 +56,7 @@ function matchesHostPattern(tab: chrome.tabs.Tab, patterns: RegExp[]) {
   return Boolean(hostname) && patterns.some((pattern) => pattern.test(hostname))
 }
 
-function matchesWhitelist(tab: chrome.tabs.Tab, whitelist: string) {
+export function matchesWhitelist(tab: Pick<chrome.tabs.Tab, 'url' | 'title'>, whitelist: string) {
   const url = tab.url ?? ''
   const title = tab.title ?? ''
   const domain = getHostname(url)

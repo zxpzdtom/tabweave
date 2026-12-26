@@ -21,22 +21,23 @@ TabWeave is a Chrome extension for keeping tab groups clean with rule-based auto
 
 - **Rule-based tab grouping** using domain, URL, title, contains, equals, and regex matching.
 - **Multiple conditions per rule**. Each condition has its own field, match mode, and pattern.
-- **Popup workspace** for checking groups, expanding/collapsing groups, closing tabs, and creating manual groups.
+- **Side panel workspace** for checking groups, expanding/collapsing groups, closing tabs, and creating manual groups.
 - **Options page** for rule CRUD, drag-to-reorder priority, import/export, preferences, shortcuts, and issue links.
 - **Automatic reconciliation**. If a tab no longer matches the rule that grouped it, TabWeave can move it back to ungrouped.
 - **Dark, light, and system themes**.
 - **Chinese / English UI**, defaulting to the browser language.
-- **Chrome command shortcuts** for opening the popup, organizing the current window, closing duplicate tabs, and opening Command search.
+- **Chrome command shortcuts** for opening the side panel, organizing the current window, closing duplicate tabs, and opening Command search.
 - **Command search** for jumping to open tabs, tab groups, history entries, and built-in cleanup commands.
 - **Tab snooze**: schedule tabs or groups to close now and reopen at a specified time, with optional daily recurrence.
 - **Window snapshots**: save and restore all tabs and groups of a window in one click.
 
 ## Screens and entry points
 
-TabWeave ships two extension pages:
+- Click the toolbar icon to open the **side panel** for the current window.
+- Open **Settings** to edit rules, preview matches or protect sites from hibernation. Save with ⌘S or Ctrl+S. Language, theme and density take effect immediately.
+- Open the **tab workspace** from **General & Shortcuts** to manage window snapshots and snoozed tabs. TabWeave leaves Chrome’s New Tab page unchanged.
 
-- **Popup**: quick workspace for the current window.
-- **Options**: rule management and preferences.
+AI grouping is optional. Use a supported Chrome built-in model or send tab details to a cloud provider you choose. Page excerpts are off by default and require selecting sites, granting access and running AI grouping manually. Review suggestions before applying them. See the [privacy policy](PRIVACY.md).
 
 The background service worker listens for tab creation, tab updates, and extension commands.
 
@@ -81,7 +82,7 @@ Rules are evaluated from top to bottom. The first enabled rule that matches a ta
 
 Use **Export** from the Options page to save rules and preferences to a JSON file.
 
-Use **Import** to restore from a JSON file. Importing is a full replacement: TabWeave will warn you first, then overwrite the current rule list and apply any preferences included in the file.
+Use **Import** to restore from a JSON file. Confirming an import creates a draft. Saving the draft replaces the entire rule list and applies the preferences included in the file.
 
 ## Development
 
@@ -105,6 +106,8 @@ Then load the extension:
 3. Click **Load unpacked**.
 4. Select the project `dist` directory.
 
+Run `npm run package:store` to create the store ZIP in `releases/`.
+
 ## Shortcuts
 
 Declared shortcuts:
@@ -114,6 +117,7 @@ Declared shortcuts:
 | Open TabWeave | Command + B | Ctrl + B |
 | Organize tabs | Option + Shift + G | Ctrl + Shift + G |
 | Deduplicate tabs | Option + Shift + D | Ctrl + Shift + X |
+| Command search | Command + Shift + K | Ctrl + Shift + K |
 
 Chrome may leave a shortcut unset if it conflicts with another command. You can change shortcuts at:
 
@@ -132,7 +136,7 @@ For development builds, import/export is the most reliable way to move rules bet
 ```text
 src/
   background.ts          MV3 service worker
-  popup.tsx              Popup workspace
+  popup.tsx              Side panel workspace
   options.tsx            Options / rule editor
   components/ui.tsx      Shared UI primitives
   lib/

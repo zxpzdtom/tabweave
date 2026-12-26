@@ -11,11 +11,14 @@ export const STORAGE_KEYS = {
 } as const
 
 export const DEFAULT_GROUP_MIN_TABS = 3
+export const DEFAULT_AI_MIN_TABS = 2
 export const DEFAULT_HIBERNATE_AFTER_MINUTES = 30
 export const OPENROUTER_AI_GROUPING_MODEL_PLACEHOLDER = 'provider/model'
-export const DEFAULT_GEMINI_AI_GROUPING_MODEL = 'gemini-2.5-flash'
+export const DEFAULT_OPENAI_GROUPING_MODEL = 'gpt-6-luna'
+export const LEGACY_GEMINI_AI_GROUPING_MODEL = 'gemini-2.5-flash'
+export const DEFAULT_GEMINI_AI_GROUPING_MODEL = 'gemini-3.5-flash-lite'
 export const DEFAULT_AI_GROUPING_MODELS: Record<AiGroupingProvider, string> = {
-  openai: 'gpt-4.1-mini',
+  openai: DEFAULT_OPENAI_GROUPING_MODEL,
   openrouter: '',
   gemini: DEFAULT_GEMINI_AI_GROUPING_MODEL,
   compatible: '',
@@ -89,7 +92,9 @@ export const DEFAULT_AI_GROUPING_SETTINGS: AiGroupingSettings = {
   baseUrl: '',
   sendUrls: true,
   sendTitles: true,
-  sendPageContext: true,
+  sendPageContext: false,
+  articleOrigins: [],
+  groupMinTabs: DEFAULT_AI_MIN_TABS,
   includeGroupedTabs: false,
   scope: 'currentWindow',
   customPrompt: DEFAULT_AI_GROUPING_PROMPT,

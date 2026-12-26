@@ -1,13 +1,15 @@
 {
   "name": "tabweave",
   "private": true,
-  "version": "0.8.1",
+  "version": "0.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "node scripts/check-release-notes.mjs && tsc -b && vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test scripts/test-options.mjs",
+    "package:store": "npm run build && node scripts/package-store.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^2.0.47",
@@ -15,11 +17,13 @@
     "@dnd-kit/modifiers": "^9.0.0",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
+    "@phosphor-icons/react": "^2.1.10",
     "ai": "^6.0.182",
     "apple-intelligence-glow-react": "^1.0.4",
     "framer-motion": "^12.38.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
+    "webxtract": "0.0.7",
     "zod": "^4.4.3"
   },
   "devDependencies": {

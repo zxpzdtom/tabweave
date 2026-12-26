@@ -1,0 +1,27 @@
+<svg viewBox="0 0 1440 960" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sky" x2=".9" y2=".35">
+      <stop stop-color="#7ccfff"/>
+      <stop offset=".48" stop-color="#688bfc"/>
+      <stop offset=".82" stop-color="#c594ff"/>
+      <stop offset="1" stop-color="#c594ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="silk" x1="0" y1=".2" x2=".84" y2=".92">
+      <stop stop-color="#8c7aff" stop-opacity=".35"/>
+      <stop offset=".31" stop-color="#5577fc" stop-opacity=".8"/>
+      <stop offset=".65" stop-color="#4bd9ff" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#89e1ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#e5f3ff" stop-opacity=".67"/>
+      <stop offset=".58" stop-color="#f9fcff" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#e4eeff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" opacity=".51" d="M-50 365C180 480 129 836 456 930S1010 647 1490 695V1010H-50Z"/>
+  <path fill="url(#silk)" d="M-40 428C125 473 130 841 483 888S1010 528 1490 710V1010H-50Z"/>
+  <path fill="url(#rim)" d="M-40 428C125 473 130 841 483 888S1010 528 1490 710C1010 554 876 979 454 930S101 546 -40 428"/>
+  <path fill="url(#sky)" opacity=".58" d="M-50 850C192 529 548 957 944 925S1280 724 1490 695V1010H-50Z"/>
+  <path fill="url(#rim)" d="M-50 850C192 529 548 957 944 925C448 986 164 572 -50 1010Z"/>
+  <path fill="url(#silk)" d="M-40 488C122 685 197 1020 668 1020H-50Z"/>
+</svg>

@@ -1,3 +1,5 @@
+import { MAX_PAGE_SAMPLES } from './lib/ai/context'
+import { commitOptions } from './lib/options-changes'
 import { getAiGroupingSettings, getPreferences, getRules, getSnapshots, getSnoozedTabs, saveSnoozedTabs, saveSnapshots } from './lib/storage'
 import { applyRulesToTabs, collapseGroupsByScope, consolidateDuplicateGroupsForTabs, queryTabsByScope } from './lib/grouping'
 import { applyAiGroupingPlan, generateAiGroupingPlan } from './lib/ai/grouping'
@@ -10,7 +12,6 @@ import type { ChromeGroupColor, Preferences, SessionSnapshot, SnoozeItem } from 
 const HIBERNATE_ALARM_NAME = 'tabweave.hibernate'
 const SNOOZE_ALARM_PREFIX = 'tabweave.snooze.'
 const COMMAND_CONTENT_SCRIPT = 'command-content.js'
-const POPUP_PATH = 'popup.html'
 const SIDE_PANEL_PATH = 'sidepanel.html'
 
 async function snoozeTab(tabId: number, wakeUpAt: number, recurring?: { hour: number; minute: number }) {
@@ -155,18 +156,17 @@ async function wakeUpSnoozedItem(snoozeId: string) {
   }
 }
 
-async function updateActionSurface(preferences?: Preferences) {
-  const resolvedPreferences = preferences ?? await getPreferences()
+async function updateActionSurface() {
   if (!chrome.sidePanel) return
 
   await Promise.all([
-    chrome.action.setPopup({ popup: resolvedPreferences.openInSidePanel ? '' : POPUP_PATH }),
+    chrome.action.setPopup({ popup: '' }),
     chrome.sidePanel.setOptions({
       path: SIDE_PANEL_PATH,
-      enabled: resolvedPreferences.openInSidePanel,
+      enabled: true,
     }),
     chrome.sidePanel.setPanelBehavior({
-      openPanelOnActionClick: resolvedPreferences.openInSidePanel,
+      openPanelOnActionClick: true,
     }),
   ])
 }
@@ -198,7 +198,8 @@ async function regroupCurrentWindow(preferences?: Preferences) {
   const collapsed = resolvedPreferences.autoCollapseGroups
     ? await collapseGroupsByScope(resolvedPreferences.organizeScope)
     : 0
-  return { checked: tabs.length, changed: changed + consolidated, collapsed, consolidated, deduplicated, hibernated }
+  const ungroupedBefore = tabs.filter((tab) => (tab.groupId ?? -1) < 0).length
+  return { checked: tabs.length, ungroupedBefore, changed: changed + consolidated, collapsed, consolidated, deduplicated, hibernated }
 }
 
 async function deduplicateConfiguredTabs() {
@@ -323,8 +324,8 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'sync' || !changes['tabweave.preferences']) return
-  const preferences = changes['tabweave.preferences'].newValue as Preferences | undefined
-  void Promise.all([updateHibernateAlarm(preferences), updateActionSurface(preferences)])
+  const { oldValue, newValue } = changes['tabweave.preferences'] as { oldValue?: Preferences; newValue?: Preferences }
+  if (oldValue?.autoHibernateTabs !== newValue?.autoHibernateTabs) void updateHibernateAlarm(newValue)
 })
 
 chrome.commands.onCommand.addListener((command) => {
@@ -344,6 +345,15 @@ chrome.commands.onCommand.addListener((command) => {
 })
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === 'TABWEAVE_SAVE_OPTIONS') {
+    if (_sender.url?.split(/[?#]/)[0] !== chrome.runtime.getURL('options.html')) return
+    void commitOptions(message.changes).then(
+      (result) => sendResponse({ ok: true, ...result }),
+      (error) => sendResponse({ ok: false, error: String(error) }),
+    )
+    return true
+  }
+
   if (message?.type === 'TABWEAVE_REGROUP') {
     void regroupCurrentWindow()
       .then((result) => sendResponse({ ok: true, ...result }))
@@ -374,7 +384,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message?.type === 'TABWEAVE_AI_GROUPING_PLAN') {
     void getAiGroupingSettings()
-      .then((settings) => generateAiGroupingPlan(settings))
+      .then(async (settings) => {
+        if (message.provider !== settings.provider || message.model !== settings.model ||
+          message.scope !== settings.scope || message.includeGroupedTabs !== settings.includeGroupedTabs ||
+          (settings.provider === 'compatible' && message.baseUrl !== settings.baseUrl)) {
+          throw new Error(getMessages((await getPreferences()).languageMode).aiSettingsChanged)
+        }
+        return generateAiGroupingPlan(settings, Array.isArray(message.samples) ? message.samples.slice(0, MAX_PAGE_SAMPLES) : [])
+      })
       .then((result) => sendResponse({ ok: true, ...result }))
       .catch((error) => {
         sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -545,17 +562,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message?.type === 'TABWEAVE_SAVE_SNAPSHOT') {
     void (async () => {
-      const window = await chrome.windows.getCurrent({ populate: false })
-      const tabs = await chrome.tabs.query({ windowId: window.id })
-      const groups = await chrome.tabGroups.query({ windowId: window.id })
+      const windowId = _sender.tab?.windowId ?? chrome.windows.WINDOW_ID_CURRENT
+      const tabs = await chrome.tabs.query({ windowId })
+      const groups = await chrome.tabGroups.query({ windowId })
       const groupMap = new Map(groups.map((g) => [g.id, g]))
 
       const now = new Date()
       const pad = (n: number) => String(n).padStart(2, '0')
       const name = `快照 ${pad(now.getMonth() + 1)}/${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`
 
+      const workspaceUrl = chrome.runtime.getURL('newtab.html')
       const snapshotTabs = tabs
-        .filter((tab) => tab.url && tab.url !== 'chrome://newtab/' && tab.url !== 'chrome://newtab')
+        .filter((tab) => tab.url && !/^chrome:\/\/newtab\/?$/.test(tab.url) && tab.url.split(/[?#]/)[0] !== workspaceUrl)
         .map((tab) => {
           const group = tab.groupId && tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE ? groupMap.get(tab.groupId) : undefined
           // Use group title if non-empty; otherwise use a fallback based on groupId to preserve grouping
@@ -613,6 +631,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       // 按分组逐一打开
       const groupTitleToId = new Map<string, number>()
       let firstTab = true
+      let incomplete = false
       for (const tab of snapshot.tabs) {
         try {
           const created = await chrome.tabs.create({ windowId, url: tab.url, active: firstTab })
@@ -627,7 +646,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             }
           }
         } catch {
-          // chrome:// and other restricted URLs cannot be opened by extensions — skip silently
+          // Keep the original snapshot if a URL or its group could not be restored.
+          incomplete = true
         }
       }
 
@@ -636,7 +656,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         try { await chrome.tabs.remove(defaultTabIds) } catch { /* may already be gone */ }
       }
 
-      sendResponse({ ok: true })
+      sendResponse({ ok: !incomplete && !firstTab })
     })().catch((error) => {
       sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) })
     })

@@ -4,6 +4,24 @@
 
 All notable changes to TabWeave are recorded here.
 
+## 0.9.0 - 2026-12-27
+
+### 中文
+
+- 点击扩展图标直接打开侧边栏。Chrome 新标签页恢复原有设置，窗口快照和定时恢复可从「通用与快捷键」打开。
+- 在设置页可统一保存或放弃更改，也可以用 ⌘S 或 Ctrl+S 保存。语言、主题和界面密度即时生效。
+- 规则支持自动识别和手动选择图标。可以从已打开的标签添加匹配条件、预览命中结果，或将网站加入休眠白名单。
+- AI 整理支持测试连接、逐条管理密钥、单独设置最小分组数量。可按网站授权使用短摘录，默认关闭，整理前可预览分组。
+- 修复切换规则同步失败后可能读到旧规则的问题。自定义远程 AI 接口需使用 HTTPS，本机回环地址仍支持 HTTP。
+
+### English
+
+- The toolbar button opens the side panel. Chrome keeps its own New Tab page. Access snapshots and snoozed tabs from General & Shortcuts.
+- Save edits together with ⌘S or Ctrl+S, or discard them. Language, theme and density changes take effect immediately.
+- Choose a rule icon or let TabWeave suggest one. Pick open tabs to build and preview rules or protect sites from hibernation.
+- Test AI connections, manage keys individually and set the minimum AI group size. Optionally allow short excerpts from selected sites. Review suggestions before applying them.
+- Fixed stale rules after a failed sync change. Remote custom AI endpoints now require HTTPS. Loopback addresses still support HTTP.
+
 ## 0.8.1 - 2026-07-04
 
 ### 中文

@@ -1,6 +1,6 @@
 # TabWeave Privacy Policy
 
-Last updated: June 1, 2026
+Last updated: December 27, 2026
 
 TabWeave is a Chrome extension for organizing browser tabs into useful tab groups. This policy explains what information TabWeave handles, how it is used, and when it may be shared.
 
@@ -12,9 +12,9 @@ TabWeave may access the following information in Chrome to provide its tab organ
 - Browser history entries when the command search feature is used to search and reopen history results.
 - User-created rules, group preferences, theme and language preferences, hibernation settings, and AI grouping settings.
 - AI provider settings entered by the user, including API keys and model or endpoint configuration.
-- Optional page context for AI grouping, such as page title, canonical URL, meta descriptions, Open Graph metadata, language, and page headings.
+- Optional page context for AI grouping from sites you select, including page descriptions, headings, and short article excerpts.
 
-TabWeave does not collect names, email addresses, payment information, passwords, cookies, or authentication tokens.
+TabWeave does not request cookies or read form field values for grouping. Tab titles, URLs, and page text can contain sensitive information. Avoid selecting private sites.
 
 ## How Information Is Used
 
@@ -32,8 +32,9 @@ Specifically, TabWeave uses tab metadata and user rules to:
 
 TabWeave stores settings in Chrome extension storage:
 
-- Rules and general preferences may be stored in `chrome.storage.sync` or `chrome.storage.local`, depending on the user's sync setting.
-- AI grouping settings and API keys are stored in `chrome.storage.local`.
+- General preferences use `chrome.storage.sync`. Rules use `chrome.storage.sync` when rule sync is enabled and `chrome.storage.local` otherwise. A previous copy may remain in the other storage area after switching.
+- Window snapshots and scheduled tab reminders, including the tab addresses needed to reopen them, are stored in `chrome.storage.local`.
+- AI grouping settings, selected sites and API keys are stored in `chrome.storage.local`. Page excerpts are processed in memory and are not saved by the extension.
 
 Chrome may sync data stored in `chrome.storage.sync` through the user's Google account if Chrome sync is enabled. TabWeave does not operate its own account system or backend service.
 
@@ -43,9 +44,11 @@ TabWeave does not sell user data and does not share user data with the developer
 
 When the optional AI grouping feature is enabled and the user runs it with a cloud provider, TabWeave sends selected tab metadata to the AI provider configured by the user. Supported cloud providers include OpenAI, OpenRouter, Google Gemini, or a user-configured OpenAI-compatible endpoint. Depending on the user's settings, this request may include tab titles, domains, URLs, group names, and optional page context. The user's API key is used only to make requests to the selected provider from the extension.
 
+AI grouping omits query strings and fragments from tab URLs. Page reading is off by default. When you select sites and grant access, TabWeave can read up to 40 eligible open pages during each manual AI grouping request. It extracts descriptions, up to three headings and up to 320 characters of article text per page locally. These snippets can be sent to your chosen model along with the tab metadata. Unselect a site to stop reading its pages. Chrome manages the underlying site permissions. Connection tests send a short test message without tab data.
+
 If the user selects Chrome built-in AI for AI grouping, TabWeave asks Chrome to process the grouping prompt locally with the browser-managed on-device model when it is available. In that mode, TabWeave does not send the AI grouping prompt to a TabWeave server or to a user-configured cloud AI provider.
 
-When the new tab search feature is used, Chrome sends the search query to the user's current default search provider through the Chrome Search API.
+When you search the web from the TabWeave workspace, Chrome sends the query to your current default search provider through the Chrome Search API.
 
 Third-party services process information according to their own privacy policies and terms.
 
@@ -67,10 +70,11 @@ TabWeave keeps settings only as long as they remain in Chrome extension storage.
 - Clearing the extension's storage data in Chrome.
 - Editing or deleting rules and preferences from TabWeave's Options page.
 - Removing AI provider API keys from TabWeave's Options page.
+- Deleting snapshots and scheduled reminders from the workspace.
 
 ## Security
 
-Requests to AI providers are sent over HTTPS when those services use HTTPS endpoints. Users should only configure trusted AI-compatible endpoints and should avoid entering API keys they do not want stored locally by the extension.
+Remote AI providers must use HTTPS. HTTP is allowed only for a local server at localhost, 127.0.0.1 or [::1]. Only configure trusted endpoints and enter keys you are comfortable storing locally.
 
 ## Contact
 

@@ -26,7 +26,7 @@ body {
   color: #f4f4f5;
   font-family: var(--font-sans);
 }
-button, input, select, textarea { font-size: revert; }
+:not(.tw-options *):is(button, input, select, textarea) { font-size: revert; }
 button { cursor: pointer; }
 ::selection { background: rgba(139, 92, 246, .35); }
 
@@ -64,177 +64,6 @@ html::-webkit-scrollbar-thumb,
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-.prompt-editor-input {
-  caret-color: currentColor;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.prompt-editor-input::selection {
-  background: rgba(139, 92, 246, .28);
-}
-
-.prompt-editor-input[contenteditable='true']:empty::before {
-  content: attr(data-placeholder);
-  color: #71717a;
-  pointer-events: none;
-}
-
-.prompt-editor-token {
-  display: inline-block;
-  position: relative;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-  background: rgba(88, 28, 135, .96) !important;
-  color: #e9d5ff !important;
-  font-size: .92em;
-  line-height: 1.25;
-  vertical-align: .03em;
-  box-shadow: 0 0 0 1px rgba(167, 139, 250, .28);
-  pointer-events: auto;
-}
-
-.prompt-editor-token::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  left: 0;
-  top: calc(100% + 6px);
-  z-index: 30;
-  width: max-content;
-  max-width: 240px;
-  padding: 6px 8px;
-  border-radius: 10px;
-  background: rgba(24, 24, 27, .96);
-  color: #fafafa;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.35;
-  white-space: normal;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, .28);
-  opacity: 0;
-  transform: translateY(-2px);
-  transition: opacity .14s ease, transform .14s ease;
-  pointer-events: none;
-}
-
-.prompt-editor-token:hover::after {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-:root[data-theme='light'] .prompt-editor-token {
-  background: #f3e8ff !important;
-  color: #7c3aed !important;
-  box-shadow: 0 0 0 1px rgba(139, 92, 246, .18);
-}
-
-:root[data-theme='light'] .prompt-editor-token::after {
-  background: rgba(24, 24, 27, .96);
-  color: #fafafa;
-}
-
-.settings-side-stack section > div > .flex.items-center.justify-between > div {
-  min-width: 0;
-}
-
-.settings-side-stack section > div > .flex.items-center.justify-between > div > .text-sm,
-.settings-side-stack section > div > .flex.items-center.justify-between > div > .text-xs {
-  overflow-wrap: anywhere;
-}
-
-.options-surface::before,
-.options-surface::after {
-  content: "";
-  position: fixed;
-  left: 0;
-  right: 10px;
-  z-index: 35;
-  height: 28px;
-  pointer-events: none;
-}
-
-.options-surface::before {
-  top: 0;
-  background: linear-gradient(180deg, #09090b 0%, rgba(9, 9, 11, 0) 100%);
-}
-
-.options-surface::after {
-  bottom: 0;
-  background: linear-gradient(0deg, #09090b 0%, rgba(9, 9, 11, 0) 100%);
-}
-
-.options-surface {
-  --opt-page-x: 2rem;
-  --opt-head-y: 1.5rem;
-  --opt-head-gap: 1rem;
-  --opt-gap: 1rem;
-  --opt-top: 1.25rem;
-  --opt-side-gap: 0.75rem;
-  --opt-editor-r: 28px;
-  --opt-editor-pad: 1.5rem;
-  --opt-editor-gap: 1.5rem;
-  --opt-card-r: 24px;
-  --opt-card-pad: 1rem;
-  --opt-section-gap: 1rem;
-  --opt-section-gap-sm: 0.75rem;
-  --opt-nested-pad: 0.75rem;
-  --opt-inner-gap: 0.75rem;
-  --opt-field-gap: 0.75rem;
-  --opt-footer-gap: 1.25rem;
-  --opt-title: 2.25rem;
-  --opt-title-lh: 2.5rem;
-  --opt-action-gap: 0.5rem;
-  --opt-header-button-min: 1.875rem;
-  --opt-header-button-x: 0.625rem;
-  --opt-header-button-r: 0.625rem;
-  --opt-header-button-text: 0.75rem;
-  --opt-small-button-min: 1.75rem;
-  --opt-small-button-x: 0.5rem;
-  --opt-small-button-y: 0.1875rem;
-  --opt-small-button-text: 0.75rem;
-  --ui-button-min: 1.875rem;
-  --ui-button-x: 0.625rem;
-  --ui-button-y: 0.375rem;
-  --ui-button-r: 0.625rem;
-  --ui-button-text: 0.8125rem;
-}
-
-.options-surface[data-density='compact'] {
-  --opt-page-x: 1.75rem;
-  --opt-head-y: 1.125rem;
-  --opt-head-gap: 0.75rem;
-  --opt-gap: 0.75rem;
-  --opt-top: 1rem;
-  --opt-side-gap: 0.625rem;
-  --opt-editor-r: 18px;
-  --opt-editor-pad: 18px;
-  --opt-editor-gap: 1rem;
-  --opt-card-r: 18px;
-  --opt-card-pad: 0.875rem;
-  --opt-section-gap: 0.75rem;
-  --opt-section-gap-sm: 0.625rem;
-  --opt-nested-pad: 0.625rem;
-  --opt-inner-gap: 0.625rem;
-  --opt-field-gap: 0.625rem;
-  --opt-footer-gap: 1rem;
-  --opt-title: 2rem;
-  --opt-title-lh: 2.35rem;
-  --opt-action-gap: 0.375rem;
-  --opt-header-button-min: 1.625rem;
-  --opt-header-button-x: 0.5rem;
-  --opt-header-button-r: 0.5rem;
-  --opt-header-button-text: 0.6875rem;
-  --opt-small-button-min: 1.5rem;
-  --opt-small-button-x: 0.375rem;
-  --opt-small-button-y: 0.125rem;
-  --opt-small-button-text: 0.6875rem;
-  --ui-button-min: 1.625rem;
-  --ui-button-x: 0.5rem;
-  --ui-button-y: 0.25rem;
-  --ui-button-r: 0.5rem;
-  --ui-button-text: 0.75rem;
 }
 
 :root[data-theme='dark'] {
@@ -395,13 +224,6 @@ html::-webkit-scrollbar-thumb,
   background-clip: padding-box;
 }
 
-:root[data-theme='light'] .options-surface::before {
-  background: linear-gradient(180deg, #f8fafc 0%, rgba(248, 250, 252, 0) 100%);
-}
-
-:root[data-theme='light'] .options-surface::after {
-  background: linear-gradient(0deg, #f8fafc 0%, rgba(248, 250, 252, 0) 100%);
-}
 
 .popup-surface {
   --pop-head-x: 1rem;
@@ -423,6 +245,14 @@ html::-webkit-scrollbar-thumb,
   --pop-row-x: 0.75rem;
   --pop-row-y: 0.5rem;
   --pop-row-gap: 0.75rem;
+  --pop-tab-icon: 1.25rem;
+  --pop-tab-icon-inner: 1rem;
+  --pop-inline-action-x: 0.5rem;
+  --pop-inline-action-y: 0.25rem;
+  --pop-close-action-x: 0.375rem;
+  --pop-close-action-y: 0.25rem;
+  --pop-nested-list-top: 0.75rem;
+  --pop-nested-list-gap: 0.375rem;
   --pop-tab-row-x: 0.5rem;
   --pop-tab-row-y: 0.375rem;
   --pop-footer-pad: 0.625rem;
@@ -464,6 +294,14 @@ html::-webkit-scrollbar-thumb,
   --pop-row-x: 7px;
   --pop-row-y: 5px;
   --pop-row-gap: 6px;
+  --pop-tab-icon: 1.125rem;
+  --pop-tab-icon-inner: 0.875rem;
+  --pop-inline-action-x: 0.375rem;
+  --pop-inline-action-y: 0.125rem;
+  --pop-close-action-x: 0.25rem;
+  --pop-close-action-y: 0.125rem;
+  --pop-nested-list-top: 0.5rem;
+  --pop-nested-list-gap: 0.125rem;
   --pop-tab-row-x: 6px;
   --pop-tab-row-y: 4px;
   --pop-footer-pad: 8px;

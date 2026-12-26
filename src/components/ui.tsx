@@ -232,22 +232,150 @@ export function AnchorSelect<T extends string>({
   )
 }
 
+let cachedSwitchLensMap: string | null = null
+
+function getSwitchLensMap() {
+  if (cachedSwitchLensMap) return cachedSwitchLensMap
+  if (typeof document === 'undefined') return ''
+
+  const size = 256
+  const half = size / 2
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')
+  if (!context) return ''
+
+  const image = context.createImageData(size, size)
+  const writePixel = (
+    x: number,
+    y: number,
+    displacementX: number,
+    displacementY: number,
+    normalX: number,
+    normalY: number,
+    edgeStrength: number,
+  ) => {
+    const offset = (y * size + x) * 4
+    image.data[offset] = Math.round(128 + displacementX * 127)
+    image.data[offset + 1] = Math.round(128 + displacementY * 127)
+    image.data[offset + 2] = Math.round(128 + (normalX + normalY) * edgeStrength * 40)
+    image.data[offset + 3] = 255
+  }
+
+  const roundedRectDistance = (x: number, y: number) => {
+    const radius = 0.28
+    const extentX = 0.98
+    const extentY = 0.92
+    const qx = Math.abs(x) - (extentX - radius)
+    const qy = Math.abs(y) - (extentY - radius)
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius
+  }
+
+  // Aave's optimization: calculate one quadrant of the rounded lens map,
+  // then mirror it into the other three quadrants with the axes negated.
+  for (let y = 0; y < half; y += 1) {
+    for (let x = 0; x < half; x += 1) {
+      const normalizedX = (x + 0.5 - half) / half
+      const normalizedY = (y + 0.5 - half) / half
+      let displacementX = 0
+      let displacementY = 0
+      let normalX = 0
+      let normalY = 0
+      let edgeStrength = 0
+      const distance = roundedRectDistance(normalizedX, normalizedY)
+
+      if (distance <= 0) {
+        const epsilon = 1 / half
+        const gradientX = roundedRectDistance(normalizedX + epsilon, normalizedY) - roundedRectDistance(normalizedX - epsilon, normalizedY)
+        const gradientY = roundedRectDistance(normalizedX, normalizedY + epsilon) - roundedRectDistance(normalizedX, normalizedY - epsilon)
+        const gradientLength = Math.hypot(gradientX, gradientY) || 1
+        normalX = gradientX / gradientLength
+        normalY = gradientY / gradientLength
+        const edgeProgress = Math.max(0, Math.min(1, 1 - (-distance / 0.52)))
+        edgeStrength = edgeProgress * edgeProgress * (3 - 2 * edgeProgress)
+        const displacementStrength = Math.pow(edgeStrength, 1.18) * 0.5
+        displacementX = -normalX * displacementStrength
+        displacementY = -normalY * displacementStrength
+      }
+
+      const oppositeX = size - 1 - x
+      const oppositeY = size - 1 - y
+      writePixel(x, y, displacementX, displacementY, normalX, normalY, edgeStrength)
+      writePixel(oppositeX, y, -displacementX, displacementY, -normalX, normalY, edgeStrength)
+      writePixel(x, oppositeY, displacementX, -displacementY, normalX, -normalY, edgeStrength)
+      writePixel(oppositeX, oppositeY, -displacementX, -displacementY, -normalX, -normalY, edgeStrength)
+    }
+  }
+
+  context.putImageData(image, 0, 0)
+  cachedSwitchLensMap = canvas.toDataURL('image/png')
+  return cachedSwitchLensMap
+}
+
 export function Switch({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+  const rawFilterId = useId()
+  const filterId = useMemo(() => `tabweave-switch-glass-${rawFilterId.replace(/[^a-zA-Z0-9_-]/g, '')}`, [rawFilterId])
+  const lensMap = useMemo(() => getSwitchLensMap(), [])
+  const trackFillClass = checked
+    ? 'bg-[#9896ff]'
+    : 'bg-zinc-700 light:bg-[#e1dfe0]'
+  const spring = { type: 'spring' as const, stiffness: 500, damping: 38 }
+  const lensRegionX = checked ? 97 / 232 : 49 / 232
+  const lensClipPath = checked
+    ? 'inset(48px 48px 48px 96px round 22px)'
+    : 'inset(48px 96px 48px 48px round 22px)'
+
   return (
     <motion.button
       type="button"
       onClick={() => onChange(!checked)}
-      className="relative h-6 w-11 shrink-0 rounded-full outline-none focus:ring-4 focus:ring-violet-500/15"
-      aria-pressed={checked}
-      animate={{ backgroundColor: checked ? '#8b5cf6' : '#3f3f46' }}
+      role="switch"
+      aria-checked={checked}
+      className="relative h-7 w-[74px] shrink-0 overflow-visible rounded-full bg-transparent outline-none focus-visible:ring-4 focus-visible:ring-violet-500/20"
       whileTap={{ scale: 0.96 }}
-      transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+      transition={spring}
     >
-      <motion.span
-        className="absolute left-0 top-1 h-4 w-4 rounded-full bg-white shadow-[0_3px_8px_rgba(0,0,0,.25),0_1px_3px_rgba(0,0,0,.18)]"
-        animate={{ x: checked ? 24 : 4 }}
-        transition={{ type: 'spring', stiffness: 520, damping: 34 }}
-      />
+      <span aria-hidden="true" className={`absolute inset-0 rounded-full transition-colors duration-200 ${trackFillClass}`} />
+
+      <span aria-hidden="true" className="pointer-events-none absolute -left-[21px] -top-[21px] h-[70px] w-[116px] overflow-visible">
+        <motion.span
+          className="absolute left-0 top-0 h-[140px] w-[232px] origin-top-left scale-50 bg-zinc-950 light:bg-white"
+          animate={{ clipPath: lensClipPath }}
+          initial={false}
+          transition={spring}
+          style={{ filter: `url(#${filterId})`, willChange: 'filter, clip-path' }}
+        >
+          <span className="block h-[70px] w-[116px] origin-top-left scale-200">
+            <span className="flex h-7 items-center p-[21px] [box-sizing:content-box]">
+              <span className={`block h-[21px] w-[74px] rounded-[10.5px] transition-colors duration-200 ${trackFillClass}`} style={{ transform: 'scaleX(.85) scaleY(.525)' }} />
+            </span>
+          </span>
+        </motion.span>
+
+        <svg viewBox="0 0 116 70" width="100%" height="100%" className="absolute inset-0">
+          <defs>
+            <filter id={filterId} x="0" y="0" width="1" height="1" colorInterpolationFilters="sRGB" filterUnits="objectBoundingBox" primitiveUnits="objectBoundingBox">
+              <feFlood floodColor="rgb(128,128,128)" floodOpacity="1" result="map-bg" />
+              <motion.feImage href={lensMap} y="0.35" width={86 / 232} height="0.3" preserveAspectRatio="none" result="raw-map" animate={{ x: lensRegionX }} initial={false} transition={spring} />
+              <feComposite in="raw-map" in2="map-bg" operator="over" result="map" />
+              <motion.feDisplacementMap in="SourceGraphic" in2="map" y="0.35" width={86 / 232} height="0.3" scale="0.3" xChannelSelector="R" yChannelSelector="G" result="disp-r-source" animate={{ x: lensRegionX }} initial={false} transition={spring} />
+              <feColorMatrix in="disp-r-source" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="disp-r" />
+              <motion.feDisplacementMap in="SourceGraphic" in2="map" y="0.35" width={86 / 232} height="0.3" scale="0.275" xChannelSelector="R" yChannelSelector="G" result="disp-g-source" animate={{ x: lensRegionX }} initial={false} transition={spring} />
+              <feColorMatrix in="disp-g-source" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="disp-g" />
+              <motion.feDisplacementMap in="SourceGraphic" in2="map" y="0.35" width={86 / 232} height="0.3" scale="0.25" xChannelSelector="R" yChannelSelector="G" result="disp-b-source" animate={{ x: lensRegionX }} initial={false} transition={spring} />
+              <feColorMatrix in="disp-b-source" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="disp-b" />
+              <feComposite in="disp-r" in2="disp-g" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="disp-rg" />
+              <feComposite in="disp-rg" in2="disp-b" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="lens-result" />
+              <feColorMatrix in="map" type="matrix" values="0 0 -1.5 0 1.7529411765  0 0 -1.5 0 1.7529411765  0 0 -1.5 0 1.7529411765  0 0 0 0 1" result="specular-mask" />
+              <feComposite in="specular-mask" in2="lens-result" operator="arithmetic" k1="1" k2="0" k3="0" k4="0" result="lens-result" />
+              <motion.feFlood floodColor="black" floodOpacity="1" y="0.35" width={86 / 232} height="0.3" result="lens-mask" animate={{ x: lensRegionX }} initial={false} transition={spring} />
+              <feComposite in="SourceGraphic" in2="lens-mask" operator="out" result="holed-source" />
+              <feComposite in="lens-result" in2="holed-source" operator="over" />
+            </filter>
+          </defs>
+        </svg>
+      </span>
     </motion.button>
   )
 }

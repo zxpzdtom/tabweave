@@ -1,4 +1,5 @@
-import { DEFAULT_AI_GROUPING_MODELS, DEFAULT_AI_GROUPING_SETTINGS, DEFAULT_PREFERENCES, DEFAULT_RULES, STORAGE_KEYS, getDefaultAiGroupingPrompt, isDefaultAiGroupingPrompt } from './constants'
+import { DEFAULT_AI_GROUPING_MODELS, DEFAULT_AI_GROUPING_SETTINGS, DEFAULT_PREFERENCES, DEFAULT_RULES, GROUP_COLORS, LEGACY_GEMINI_AI_GROUPING_MODEL, STORAGE_KEYS, getDefaultAiGroupingPrompt, isDefaultAiGroupingPrompt } from './constants'
+import { articleOrigin } from './ai/context'
 import type { AiGroupingSettings, AutoGroupRule, HibernateResult, LanguageMode, Preferences, SessionSnapshot, SnoozeItem } from './types'
 
 const hasChromeStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage)
@@ -46,11 +47,12 @@ export async function getPreferences(): Promise<Preferences> {
 }
 
 export async function savePreferences(preferences: Preferences): Promise<void> {
+  const normalized = normalizePreferences(preferences)
   if (!hasChromeStorage()) {
-    localFallback.set(STORAGE_KEYS.preferences, preferences)
+    localFallback.set(STORAGE_KEYS.preferences, normalized)
     return
   }
-  await chrome.storage.sync.set({ [STORAGE_KEYS.preferences]: preferences })
+  await chrome.storage.sync.set({ [STORAGE_KEYS.preferences]: normalized })
 }
 
 function normalizeAiGroupingSettings(settings?: LegacyAiGroupingSettings, lang: 'zh' | 'en' = 'en'): AiGroupingSettings {
@@ -59,7 +61,11 @@ function normalizeAiGroupingSettings(settings?: LegacyAiGroupingSettings, lang: 
   if (settings?.apiKey && !apiKeys[provider]) apiKeys[provider] = settings.apiKey
   const models = { ...(settings?.models ?? {}) }
   if (settings?.model && !models[provider]) models[provider] = settings.model
+  // Older builds persisted the default even for inactive providers. Google's
+  // replacement applies only to this exact Gemini ID, never to a custom host.
+  if (models.gemini?.trim() === LEGACY_GEMINI_AI_GROUPING_MODEL) models.gemini = DEFAULT_AI_GROUPING_MODELS.gemini
   const model = models[provider] ?? settings?.model ?? DEFAULT_AI_GROUPING_MODELS[provider]
+  const minimum = settings?.groupMinTabs
   const currentSettings: Partial<AiGroupingSettings> = { ...(settings ?? {}) }
   delete (currentSettings as LegacyAiGroupingSettings).minTabs
   delete (currentSettings as LegacyAiGroupingSettings).outputLanguage
@@ -71,8 +77,12 @@ function normalizeAiGroupingSettings(settings?: LegacyAiGroupingSettings, lang: 
     models: { ...models, [provider]: model },
     apiKeys,
     apiKey: apiKeys[provider] ?? settings?.apiKey ?? DEFAULT_AI_GROUPING_SETTINGS.apiKey,
-    sendUrls: true,
-    sendPageContext: true,
+    articleOrigins: Array.isArray(settings?.articleOrigins)
+      ? [...new Set(settings.articleOrigins.filter((origin) => typeof origin === 'string' && articleOrigin(origin) === origin))]
+      : [],
+    groupMinTabs: typeof minimum === 'number' && Number.isInteger(minimum)
+      ? Math.max(2, Math.min(30, minimum))
+      : DEFAULT_AI_GROUPING_SETTINGS.groupMinTabs,
     customPrompt: settings?.customPrompt?.trim() && !isDefaultAiGroupingPrompt(settings.customPrompt)
       ? settings.customPrompt
       : getDefaultAiGroupingPrompt(lang),
@@ -130,53 +140,18 @@ export async function consumeAiGroupingApiKey(settings: AiGroupingSettings): Pro
 }
 
 function normalizeRule(rule: AutoGroupRule): AutoGroupRule {
-  const migratedRule =
-    rule.id === 'chrome-management-default'
-      ? {
-          ...rule,
-          name: 'Chrome 与扩展页面',
-          target: 'url' as const,
-          mode: 'regex' as const,
-          pattern: '^chrome-extension://|^chrome://(?!newtab/?$)',
-          groupTitle: rule.groupTitle || 'Chrome',
-          color: rule.color || 'blue',
-        }
-      : rule.id === 'video-default'
-        ? {
-            ...rule,
-            name: rule.name || '视频与流媒体',
-            target: 'url' as const,
-            mode: 'regex' as const,
-            pattern: '(youtube\\.com|youtu\\.be|netflix\\.com|vimeo\\.com|twitch\\.tv)\n(bilibili\\.com|douyin\\.com|kuaishou\\.com|iqiyi\\.com|youku\\.com)',
-            conditions: [
-              {
-                id: 'video-global-condition',
-                target: 'url' as const,
-                mode: 'regex' as const,
-                pattern: '(youtube\\.com|youtu\\.be|netflix\\.com|vimeo\\.com|twitch\\.tv)',
-              },
-              {
-                id: 'video-cn-condition',
-                target: 'url' as const,
-                mode: 'regex' as const,
-                pattern: '(bilibili\\.com|douyin\\.com|kuaishou\\.com|iqiyi\\.com|youku\\.com)',
-              },
-            ],
-            groupTitle: rule.groupTitle || 'Video',
-            color: rule.color || 'red',
-          }
-        : rule
-
-  if (Array.isArray(migratedRule.conditions) && migratedRule.conditions.length > 0) return migratedRule
+  // Migrate only the old, single-pattern built-ins. Never rewrite an edited condition list.
+  const color = GROUP_COLORS.includes(rule.color) ? rule.color : 'grey'
+  if (rule.conditions?.length) return { ...rule, color }
+  const builtin = DEFAULT_RULES.find((item) => item.id === rule.id)
+  const migrated = builtin && ['chrome-management-default', 'video-default'].includes(rule.id)
+    ? { ...rule, target: builtin.target, mode: builtin.mode, pattern: builtin.pattern, conditions: builtin.conditions }
+    : rule
   return {
-    ...migratedRule,
-    conditions: [
-      {
-        id: `${migratedRule.id}-condition-1`,
-        target: migratedRule.target,
-        mode: migratedRule.mode,
-        pattern: migratedRule.pattern,
-      },
+    ...migrated,
+    color,
+    conditions: migrated.conditions?.length ? migrated.conditions : [
+      { id: `${rule.id}-condition-1`, target: migrated.target, mode: migrated.mode, pattern: migrated.pattern },
     ],
   }
 }
@@ -188,22 +163,8 @@ function mergeDefaultRules(rules: AutoGroupRule[]): AutoGroupRule[] {
   return additions.length > 0 ? [...additions, ...migrated] : migrated
 }
 
-function normalizeSavedRules(rules: AutoGroupRule[]): AutoGroupRule[] {
+export function normalizeSavedRules(rules: AutoGroupRule[]): AutoGroupRule[] {
   return rules.map(normalizeRule)
-}
-
-function mergeRulesByPreferredOrder(primaryRules: AutoGroupRule[], secondaryRules: AutoGroupRule[]) {
-  const secondaryById = new Map(secondaryRules.map((rule) => [rule.id, normalizeRule(rule)]))
-  const primaryById = new Map(primaryRules.map((rule) => [rule.id, normalizeRule(rule)]))
-  const merged = primaryRules.map((rule) => primaryById.get(rule.id) ?? normalizeRule(rule))
-
-  for (const rule of secondaryRules) {
-    if (primaryById.has(rule.id)) continue
-    const secondaryRule = secondaryById.get(rule.id)
-    if (secondaryRule) merged.push(secondaryRule)
-  }
-
-  return merged
 }
 
 export async function getRules(): Promise<AutoGroupRule[]> {
@@ -226,13 +187,6 @@ export async function getRules(): Promise<AutoGroupRule[]> {
   if (Array.isArray(secondaryRules)) {
     return normalizeSavedRules(secondaryRules as AutoGroupRule[])
   }
-  const rules = mergeRulesByPreferredOrder(
-    Array.isArray(primaryRules) ? primaryRules as AutoGroupRule[] : [],
-    Array.isArray(secondaryRules) ? secondaryRules as AutoGroupRule[] : [],
-  )
-  if (rules.length > 0) {
-    return mergeDefaultRules(rules)
-  }
   return mergeDefaultRules(DEFAULT_RULES)
 }
 
@@ -250,6 +204,22 @@ export async function saveRules(rules: AutoGroupRule[]): Promise<void> {
     await setRulesArea(false, normalizedRules)
     await savePreferences({ ...preferences, syncRules: false })
   }
+}
+
+// An explicit migration must fail visibly if the destination rejects the write.
+// Keep the source selected until the destination contains the complete draft.
+export async function migrateRuleStorage(rules: AutoGroupRule[], preferences: Preferences): Promise<void> {
+  if (!hasChromeStorage()) {
+    await saveRules(rules)
+  } else if (preferences.syncRules) {
+    return chrome.storage.sync.set({
+      [STORAGE_KEYS.rules]: normalizeSavedRules(rules),
+      [STORAGE_KEYS.preferences]: normalizePreferences(preferences),
+    })
+  } else {
+    await setRulesArea(false, normalizeSavedRules(rules))
+  }
+  await savePreferences(preferences)
 }
 
 export async function resetRules(): Promise<AutoGroupRule[]> {
