@@ -27,6 +27,7 @@ TabWeave is a Chrome extension for keeping tab groups clean with rule-based auto
 - **Chinese / English UI**, defaulting to the browser language.
 - **Chrome command shortcuts** for opening the popup, organizing the current window, closing duplicate tabs, and opening Command search.
 - **Command search** for jumping to open tabs, tab groups, history entries, and built-in cleanup commands.
+- **Bookmark workbench** for turning tab groups into searchable bookmark workspaces with collections, tags, notes, local organization suggestions, window restore, and duplicate cleanup.
 
 ## Screens and entry points
 
@@ -80,6 +81,17 @@ Rules are evaluated from top to bottom. The first enabled rule that matches a ta
 Use **Export** from the Options page to save rules and preferences to a JSON file.
 
 Use **Import** to restore from a JSON file. Importing is a full replacement: TabWeave will warn you first, then overwrite the current rule list and apply any preferences included in the file.
+
+## Bookmark workbench
+
+TabWeave requests the `bookmarks` permission to turn tab groups into Chrome bookmark workflows that can be organized and restored:
+
+- In the Popup, click **Save bookmarks** on a group to create a matching folder under the `TabWeave` bookmarks folder.
+- In the Popup footer, click **Save window** to save every tab in the current window.
+- In the Options page workbench, search and filter bookmarks, then maintain TabWeave metadata: collection, tags, and notes.
+- The workbench creates local suggestions from existing grouping rules, domains, and duplicate status. Apply one suggestion or batch-apply the visible queue.
+- In **Bookmark tools** on the Options page, choose any bookmark folder with links and restore it into a new Chrome window grouped under the folder name.
+- **Clean duplicates** scans normalized bookmark URLs, removes duplicate entries, and keeps the first copy.
 
 ## Development
 

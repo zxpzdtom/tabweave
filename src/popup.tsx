@@ -8,6 +8,7 @@ import { applyTheme } from './lib/theme'
 import { GITHUB_ISSUES_URL, getExtensionVersion, openExternalUrl } from './lib/links'
 import { getMessages } from './lib/i18n'
 import { applyRulesToTabs, collapseGroupsByScope, createGroupFromTabs, getCurrentWindowSnapshot, queryTabsByScope } from './lib/grouping'
+import { saveTabsAsBookmarkFolder } from './lib/bookmarks'
 import type { AutoGroupRule, HibernateResult, LanguageMode, Preferences, RuleCondition, TabSnapshot, WindowSnapshot } from './lib/types'
 import { EmptyState, GhostButton, PrimaryButton, TextInput } from './components/ui'
 
@@ -322,6 +323,19 @@ export function Popup() {
     await refresh()
   }
 
+  async function saveBookmarkFolder(title: string, tabs: TabSnapshot[]) {
+    setBusy(true)
+    setMessage('')
+    try {
+      const result = await saveTabsAsBookmarkFolder(title, tabs)
+      setMessage(t.bookmarkSaved.replace('{count}', String(result.saved)).replace('{name}', result.folderTitle))
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : t.failed)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const t = getMessages(languageMode)
   const controlsReady = Boolean(preferences)
   const deduplicateOnOrganize = preferences?.deduplicateOnOrganize ?? false
@@ -450,6 +464,16 @@ export function Popup() {
                           {t.close}
                         </span>
                       </button>
+                      <div className="mt-2 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => void saveBookmarkFolder(group.title, group.tabs)}
+                          disabled={busy || group.tabs.length === 0}
+                          className="rounded-lg px-2 py-1 text-xs text-zinc-500 transition hover:bg-white/5 hover:text-violet-200 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {t.saveGroupBookmarks}
+                        </button>
+                      </div>
                       <div className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${group.collapsed ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr] opacity-100'}`}>
                         <div className="min-h-0 overflow-hidden">
                           <div className="mt-3 space-y-1.5">
@@ -537,6 +561,14 @@ export function Popup() {
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="min-w-0 truncate text-zinc-600">{t.selectToGroup}</span>
             <span className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void saveBookmarkFolder('Current window', [...snapshot.groups.flatMap((group) => group.tabs), ...snapshot.ungroupedTabs])}
+                disabled={busy || allTabCount === 0}
+                className="text-zinc-500 underline decoration-zinc-700/60 underline-offset-4 transition hover:text-violet-300 hover:decoration-violet-400/40 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {t.saveWindowBookmarks}
+              </button>
               <button
                 type="button"
                 onClick={() => void openExternalUrl(GITHUB_ISSUES_URL)}

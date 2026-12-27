@@ -25,6 +25,16 @@ import {
 import type { AutoGroupRule, LanguageMode, MatchMode, MatchTarget, Preferences, RuleCondition, RuleScope, ThemeMode } from './lib/types'
 import { AnchorSelect, DangerButton, FieldLabel, GhostButton, PrimaryButton, Switch, TextArea, TextInput } from './components/ui'
 import { getMessages } from './lib/i18n'
+import {
+  deleteBookmark,
+  deduplicateBookmarks,
+  getBookmarkLibrary,
+  restoreBookmarkFolder,
+  updateBookmarkMetadata,
+  updateBookmarkTitle,
+  type BookmarkItem,
+  type BookmarkLibrary,
+} from './lib/bookmarks'
 
 const now = () => Date.now()
 
@@ -41,6 +51,76 @@ const LANGUAGE_OPTIONS: { value: LanguageMode; label: string }[] = [
   { value: 'zh', label: '中' },
   { value: 'en', label: 'EN' },
 ]
+
+type SavePhase = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
+type BookmarkViewMode = 'list' | 'grid'
+
+type BookmarkSuggestion = {
+  title: string
+  collection: string
+  tags: string[]
+  reason: string
+}
+
+type SaveToast = {
+  id: number
+  phase: Exclude<SavePhase, 'idle'>
+  label: string
+  detail?: string
+}
+
+type DebouncedSaveBucket<T> = {
+  timer: number | null
+  operation: (() => Promise<T>) | null
+  resolvers: Array<{ resolve: (value: T) => void; reject: (reason?: unknown) => void }>
+}
+
+const SAVE_DEBOUNCE_MS = 520
+
+function getErrorMessage(error: unknown) {
+  return error instanceof Error && error.message ? error.message : ''
+}
+
+function SaveStatusToast({
+  toast,
+}: {
+  toast: SaveToast
+}) {
+  const { phase, label, detail } = toast
+  const textClass = phase === 'error'
+    ? 'text-red-200'
+    : phase === 'dirty'
+      ? 'text-amber-200'
+      : 'text-zinc-100'
+  const dotClass = phase === 'error'
+    ? 'bg-red-400 shadow-[0_0_0_4px_rgba(248,113,113,0.16)]'
+    : phase === 'saving'
+      ? 'bg-cyan-300 shadow-[0_0_0_4px_rgba(103,232,249,0.16)]'
+      : phase === 'dirty'
+        ? 'bg-amber-300 shadow-[0_0_0_4px_rgba(252,211,77,0.16)]'
+        : 'bg-emerald-300 shadow-[0_0_0_4px_rgba(110,231,183,0.16)]'
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: -18, scale: 0.96 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: -18, scale: 0.94 }}
+      transition={{ type: 'spring', duration: 0.34, bounce: 0 }}
+      className="theme-light-save-toast inline-flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-full bg-zinc-950/92 px-5 py-3 text-sm font-semibold text-zinc-100 shadow-[0_18px_50px_rgba(0,0,0,0.35)] ring-1 ring-white/12 backdrop-blur-xl"
+      role={phase === 'error' ? 'alert' : 'status'}
+      aria-live="polite"
+      title={detail}
+    >
+      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${dotClass} ${phase === 'saving' ? 'animate-pulse' : ''}`} aria-hidden="true" />
+      <span className={`truncate ${textClass}`}>{label}</span>
+    </motion.div>
+  )
+}
+
+function createDebouncedSaveBucket<T>(): DebouncedSaveBucket<T> {
+  return { timer: null, operation: null, resolvers: [] }
+}
 
 
 function ThemeIcon({ mode }: { mode: ThemeMode }) {
@@ -104,6 +184,69 @@ function getRuleSearchText(rule: AutoGroupRule) {
 
 function ruleMatchesQuery(rule: AutoGroupRule, normalizedQuery: string) {
   return !normalizedQuery || getRuleSearchText(rule).includes(normalizedQuery)
+}
+
+function cleanBookmarkTitle(title: string, domain: string) {
+  const domainRoot = domain.split('.')[0] ?? ''
+  return title
+    .replace(/\s+/g, ' ')
+    .replace(new RegExp(`\\s+[-|·:]\\s+${domainRoot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'), '')
+    .replace(/\s+[-|·:]\s+[^-|·:]{2,28}$/, '')
+    .trim()
+    .slice(0, 96)
+}
+
+function getBookmarkSearchText(bookmark: BookmarkItem) {
+  return [
+    bookmark.title,
+    bookmark.url,
+    bookmark.domain,
+    bookmark.path,
+    bookmark.folderTitle,
+    bookmark.metadata.collection,
+    bookmark.metadata.note,
+    ...(bookmark.metadata.tags ?? []),
+  ].join('\n').toLowerCase()
+}
+
+function getSuggestionForBookmark(bookmark: BookmarkItem, rules: AutoGroupRule[]): BookmarkSuggestion {
+  const matchedRule = rules.find((rule) =>
+    rule.enabled && getRuleConditions(rule).some((condition) => {
+      const value = condition.target === 'domain' ? bookmark.domain : condition.target === 'title' ? bookmark.title : bookmark.url
+      return testPattern(value, condition.pattern, condition.mode)
+    }),
+  )
+  const fallbackCollection = bookmark.folderTitle && bookmark.folderTitle !== 'Bookmarks' ? bookmark.folderTitle : bookmark.domain || 'General'
+  const collection = matchedRule?.groupTitle || bookmark.metadata.collection || fallbackCollection
+  const domainParts = bookmark.domain.split('.').filter(Boolean)
+  const domainTag = domainParts.length > 1 ? domainParts[0] : bookmark.domain
+  const tags = [
+    matchedRule?.groupTitle.toLowerCase(),
+    domainTag,
+    bookmark.duplicateOf ? 'duplicate' : '',
+  ].filter(Boolean) as string[]
+  const title = cleanBookmarkTitle(bookmark.title || bookmark.url, bookmark.domain) || bookmark.title || bookmark.url
+
+  return {
+    title,
+    collection,
+    tags: [...new Set(tags.map((tag) => tag.toLowerCase()))],
+    reason: matchedRule ? matchedRule.name : bookmark.duplicateOf ? 'Duplicate URL' : bookmark.domain || 'Folder context',
+  }
+}
+
+function bookmarkNeedsSuggestion(bookmark: BookmarkItem, suggestion: BookmarkSuggestion) {
+  const currentTags = new Set(bookmark.metadata.tags ?? [])
+  const missingTags = suggestion.tags.some((tag) => !currentTags.has(tag))
+  return (
+    bookmark.title !== suggestion.title ||
+    bookmark.metadata.collection !== suggestion.collection ||
+    missingTags
+  )
+}
+
+function parseTagsDraft(value: string) {
+  return [...new Set(value.split(/[,\n]+/).map((tag) => tag.trim().replace(/^#/, '').toLowerCase()).filter(Boolean))]
 }
 
 function ruleIdFromDnd(value: DragEndEvent['active']['id']) {
@@ -222,6 +365,10 @@ export function Options() {
   const [selectedId, setSelectedId] = useState<string>('')
   const [sample, setSample] = useState('https://github.com/zxpzdtom/tabweave — TabWeave Chrome extension repository')
   const [status, setStatus] = useState('')
+  const [saveToasts, setSaveToasts] = useState<SaveToast[]>([])
+  const saveToastIdRef = useRef(0)
+  const rulesSaveRef = useRef(createDebouncedSaveBucket<void>())
+  const preferencesSaveRef = useRef(createDebouncedSaveBucket<void>())
   const [groupMinTabsDraft, setGroupMinTabsDraft] = useState(String(DEFAULT_GROUP_MIN_TABS))
   const [hibernateAfterDraft, setHibernateAfterDraft] = useState(String(DEFAULT_HIBERNATE_AFTER_MINUTES))
   const importInputRef = useRef<HTMLInputElement>(null)
@@ -232,6 +379,18 @@ export function Options() {
   const [ruleQuery, setRuleQuery] = useState('')
   const [selectedRuleIds, setSelectedRuleIds] = useState<string[]>([])
   const [ruleMinTabsDrafts, setRuleMinTabsDrafts] = useState<Record<string, string>>({})
+  const [bookmarkLibrary, setBookmarkLibrary] = useState<BookmarkLibrary>({ bookmarks: [], folders: [], collections: [], tags: [], duplicateCount: 0 })
+  const [selectedBookmarkFolderId, setSelectedBookmarkFolderId] = useState('')
+  const [bookmarkQuery, setBookmarkQuery] = useState('')
+  const [bookmarkCollectionFilter, setBookmarkCollectionFilter] = useState('all')
+  const [bookmarkTagFilter, setBookmarkTagFilter] = useState('all')
+  const [bookmarkViewMode, setBookmarkViewMode] = useState<BookmarkViewMode>('list')
+  const [selectedBookmarkId, setSelectedBookmarkId] = useState('')
+  const [selectedBookmarkIds, setSelectedBookmarkIds] = useState<string[]>([])
+  const [bookmarkTitleDraft, setBookmarkTitleDraft] = useState('')
+  const [bookmarkCollectionDraft, setBookmarkCollectionDraft] = useState('')
+  const [bookmarkTagsDraft, setBookmarkTagsDraft] = useState('')
+  const [bookmarkNoteDraft, setBookmarkNoteDraft] = useState('')
   const [confirmAction, setConfirmAction] = useState<
     | { type: 'reset' }
     | { type: 'delete'; rule: AutoGroupRule }
@@ -263,6 +422,47 @@ export function Options() {
     [selectedRuleIds, visibleRuleIds],
   )
   const allVisibleRulesSelected = visibleRuleIds.length > 0 && selectedVisibleRuleIds.length === visibleRuleIds.length
+  const bookmarkFolderOptions = useMemo(
+    () => bookmarkLibrary.folders.map((folder) => ({
+      value: folder.id,
+      label: folder.title || t.untitledBookmarkFolder,
+      description: `${folder.urlCount} · ${folder.path}`,
+    })),
+    [bookmarkLibrary.folders, t.untitledBookmarkFolder],
+  )
+  const bookmarkCollectionOptions = useMemo(
+    () => [
+      { value: 'all', label: t.allCollections, description: t.allCollectionsDesc },
+      ...bookmarkLibrary.collections.map((collection) => ({ value: collection, label: collection, description: t.collectionFilterDesc })),
+    ],
+    [bookmarkLibrary.collections, t.allCollections, t.allCollectionsDesc, t.collectionFilterDesc],
+  )
+  const bookmarkTagOptions = useMemo(
+    () => [
+      { value: 'all', label: t.allTags, description: t.allTagsDesc },
+      ...bookmarkLibrary.tags.map((tag) => ({ value: tag, label: `#${tag}`, description: t.tagFilterDesc })),
+    ],
+    [bookmarkLibrary.tags, t.allTags, t.allTagsDesc, t.tagFilterDesc],
+  )
+  const normalizedBookmarkQuery = bookmarkQuery.trim().toLowerCase()
+  const filteredBookmarks = useMemo(() => {
+    return bookmarkLibrary.bookmarks.filter((bookmark) => {
+      if (bookmarkCollectionFilter !== 'all' && bookmark.metadata.collection !== bookmarkCollectionFilter) return false
+      if (bookmarkTagFilter !== 'all' && !(bookmark.metadata.tags ?? []).includes(bookmarkTagFilter)) return false
+      return !normalizedBookmarkQuery || getBookmarkSearchText(bookmark).includes(normalizedBookmarkQuery)
+    })
+  }, [bookmarkCollectionFilter, bookmarkLibrary.bookmarks, bookmarkTagFilter, normalizedBookmarkQuery])
+  const selectedBookmark = useMemo(
+    () => bookmarkLibrary.bookmarks.find((bookmark) => bookmark.id === selectedBookmarkId),
+    [bookmarkLibrary.bookmarks, selectedBookmarkId],
+  )
+  const selectedBookmarkSuggestion = selectedBookmark ? getSuggestionForBookmark(selectedBookmark, rules) : undefined
+  const suggestionCount = useMemo(
+    () => bookmarkLibrary.bookmarks.filter((bookmark) => bookmarkNeedsSuggestion(bookmark, getSuggestionForBookmark(bookmark, rules))).length,
+    [bookmarkLibrary.bookmarks, rules],
+  )
+  const visibleBookmarkIds = useMemo(() => filteredBookmarks.map((bookmark) => bookmark.id), [filteredBookmarks])
+  const allVisibleBookmarksSelected = visibleBookmarkIds.length > 0 && visibleBookmarkIds.every((id) => selectedBookmarkIds.includes(id))
 
   const reloadStoredState = useCallback(async () => {
     const [loadedRules, loadedPreferences] = await Promise.all([getRules(), getPreferences()])
@@ -272,7 +472,15 @@ export function Options() {
     setGroupMinTabsDraft(String(loadedPreferences.groupMinTabs))
     setHibernateAfterDraft(String(loadedPreferences.hibernateAfterMinutes))
     setSelectedId((current) => loadedRules.some((rule) => rule.id === current) ? current : loadedRules[0]?.id ?? '')
-  }, [])
+  }, [setGroupMinTabsDraft, setHibernateAfterDraft])
+
+  function selectBookmark(bookmark?: BookmarkItem) {
+    setSelectedBookmarkId(bookmark?.id ?? '')
+    setBookmarkTitleDraft(bookmark?.title ?? '')
+    setBookmarkCollectionDraft(bookmark?.metadata.collection ?? '')
+    setBookmarkTagsDraft((bookmark?.metadata.tags ?? []).join(', '))
+    setBookmarkNoteDraft(bookmark?.metadata.note ?? '')
+  }
 
   const targetOptions: { value: MatchTarget; label: string; description: string }[] = [
     { value: 'url', label: t.targetUrl, description: t.targetUrlDesc },
@@ -318,6 +526,10 @@ export function Options() {
       setGroupMinTabsDraft(String(loadedPreferences.groupMinTabs))
       setHibernateAfterDraft(String(loadedPreferences.hibernateAfterMinutes))
       setSelectedId(loadedRules[0]?.id ?? '')
+      const library = await getBookmarkLibrary()
+      setBookmarkLibrary(library)
+      setSelectedBookmarkFolderId(library.folders[0]?.id ?? '')
+      selectBookmark(library.bookmarks[0])
     })()
   }, [])
 
@@ -350,10 +562,68 @@ export function Options() {
     return () => window.clearTimeout(timer)
   }, [status])
 
+  function pushSaveToast(phase: SaveToast['phase'], label: string, detail?: string) {
+    const id = saveToastIdRef.current + 1
+    saveToastIdRef.current = id
+    setSaveToasts((current) => [...current, { id, phase, label, detail }].slice(-2))
+    const duration = phase === 'error' ? 5200 : phase === 'saved' ? 1800 : 1400
+    window.setTimeout(() => {
+      setSaveToasts((current) => current.filter((toast) => toast.id !== id))
+    }, duration)
+  }
+
+  async function trackSave<T>(operation: () => Promise<T>) {
+    pushSaveToast('saving', t.autoSaveSaving)
+    try {
+      const result = await operation()
+      pushSaveToast('saved', t.autoSaveSaved)
+      return result
+    } catch (error) {
+      const errorMessage = getErrorMessage(error)
+      pushSaveToast('error', t.autoSaveFailed, errorMessage ? `${t.autoSaveFailed}: ${errorMessage}` : t.autoSaveFailedDesc)
+      throw error
+    }
+  }
+
+  function debounceSave<T>(bucket: DebouncedSaveBucket<T>, operation: () => Promise<T>) {
+    const hadPendingSave = bucket.timer !== null
+    bucket.operation = operation
+    if (bucket.timer !== null) window.clearTimeout(bucket.timer)
+    if (!hadPendingSave) pushSaveToast('dirty', t.autoSaveDirty)
+    return new Promise<T>((resolve, reject) => {
+      bucket.resolvers.push({ resolve, reject })
+      bucket.timer = window.setTimeout(() => {
+        const pendingOperation = bucket.operation
+        const pendingResolvers = bucket.resolvers
+        bucket.timer = null
+        bucket.operation = null
+        bucket.resolvers = []
+        if (!pendingOperation) return
+        void trackSave(pendingOperation).then(
+          (value) => pendingResolvers.forEach((resolver) => resolver.resolve(value)),
+          (error) => pendingResolvers.forEach((resolver) => resolver.reject(error)),
+        )
+      }, SAVE_DEBOUNCE_MS)
+    })
+  }
+
+  function cancelDebouncedSave<T>(bucket: DebouncedSaveBucket<T>, value: T) {
+    if (bucket.timer !== null) window.clearTimeout(bucket.timer)
+    bucket.timer = null
+    bucket.operation = null
+    const pendingResolvers = bucket.resolvers
+    bucket.resolvers = []
+    pendingResolvers.forEach((resolver) => resolver.resolve(value))
+  }
+
+  function cancelPendingDebouncedSaves() {
+    cancelDebouncedSave(rulesSaveRef.current, undefined)
+    cancelDebouncedSave(preferencesSaveRef.current, undefined)
+  }
+
   async function persist(nextRules: AutoGroupRule[]) {
     setRules(nextRules)
-    await saveRules(nextRules)
-    setStatus(t.savedRules)
+    await debounceSave(rulesSaveRef.current, () => saveRules(nextRules))
   }
 
   async function updateRule(id: string, patch: Partial<AutoGroupRule>) {
@@ -523,7 +793,8 @@ export function Options() {
   }
 
   async function saveReorderedRules(next = rulesOrderRef.current) {
-    await saveRules(next)
+    cancelDebouncedSave(rulesSaveRef.current, undefined)
+    await trackSave(() => saveRules(next))
     const movedGroups = await sortCurrentWindowGroupsByRuleOrder(next)
     setStatus(movedGroups > 0 ? t.reorderedGroups : t.reordered)
   }
@@ -534,9 +805,9 @@ export function Options() {
     if (typeof patch.groupMinTabs === 'number') setGroupMinTabsDraft(String(patch.groupMinTabs))
     if (typeof patch.hibernateAfterMinutes === 'number') setHibernateAfterDraft(String(patch.hibernateAfterMinutes))
     if (patch.themeMode) applyTheme(patch.themeMode)
-    await savePreferences(next)
+    await debounceSave(preferencesSaveRef.current, () => savePreferences(next))
     if (typeof patch.syncRules === 'boolean') {
-      await saveRules(rules)
+      await debounceSave(rulesSaveRef.current, () => saveRules(rules))
     }
   }
 
@@ -561,24 +832,26 @@ export function Options() {
   }
 
   async function restoreDefaults() {
-    const restored = await resetRules()
+    cancelPendingDebouncedSaves()
+    const restored = await trackSave(() => resetRules())
     setRules(restored)
     setSelectedId(restored[0]?.id ?? '')
     setStatus(t.resetDone)
   }
 
   async function replaceWithImportedRules(importedRules: AutoGroupRule[], importedPreferences?: Preferences) {
+    cancelPendingDebouncedSaves()
     if (importedPreferences) {
       const nextPreferences = { ...preferences, ...importedPreferences }
       setPreferences(nextPreferences)
       setGroupMinTabsDraft(String(nextPreferences.groupMinTabs))
       applyTheme(nextPreferences.themeMode)
-      await savePreferences(nextPreferences)
+      await trackSave(() => savePreferences(nextPreferences))
     }
     setRules(importedRules)
     setSelectedId(importedRules[0]?.id ?? '')
     setSelectedRuleIds([])
-    await saveRules(importedRules)
+    await trackSave(() => saveRules(importedRules))
     setStatus(t.importDone)
   }
 
@@ -653,6 +926,128 @@ export function Options() {
       return
     }
     setStatus(response.discarded > 0 ? t.hibernated.replace('{count}', String(response.discarded)) : t.noHibernateCandidates)
+  }
+
+  async function refreshBookmarkFolders() {
+    const library = await getBookmarkLibrary()
+    setBookmarkLibrary(library)
+    setSelectedBookmarkFolderId((current) => library.folders.some((folder) => folder.id === current) ? current : library.folders[0]?.id ?? '')
+    const nextSelected = library.bookmarks.find((bookmark) => bookmark.id === selectedBookmarkId) ?? library.bookmarks[0]
+    selectBookmark(nextSelected)
+  }
+
+  async function restoreSelectedBookmarkFolder() {
+    if (!selectedBookmarkFolderId) return
+    try {
+      const result = await restoreBookmarkFolder(selectedBookmarkFolderId)
+      setStatus(result.opened > 0
+        ? t.bookmarkFolderRestored.replace('{count}', String(result.opened)).replace('{name}', result.folderTitle)
+        : t.bookmarkFolderEmpty)
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : t.failed)
+    }
+  }
+
+  async function deduplicateSavedBookmarks() {
+    try {
+      const result = await deduplicateBookmarks()
+      setStatus(result.removed > 0
+        ? t.bookmarkDuplicatesRemoved.replace('{removed}', String(result.removed)).replace('{checked}', String(result.checked))
+        : t.noBookmarkDuplicates.replace('{checked}', String(result.checked)))
+      await refreshBookmarkFolders()
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : t.failed)
+    }
+  }
+
+  async function saveSelectedBookmarkDetails() {
+    if (!selectedBookmark) return
+    try {
+      await Promise.all([
+        updateBookmarkTitle(selectedBookmark.id, bookmarkTitleDraft),
+        updateBookmarkMetadata(selectedBookmark.id, {
+          collection: bookmarkCollectionDraft,
+          tags: parseTagsDraft(bookmarkTagsDraft),
+          note: bookmarkNoteDraft,
+        }),
+      ])
+      setStatus(t.bookmarkDetailsSaved)
+      await refreshBookmarkFolders()
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : t.failed)
+    }
+  }
+
+  async function applySelectedBookmarkSuggestion() {
+    if (!selectedBookmark || !selectedBookmarkSuggestion) return
+    setBookmarkTitleDraft(selectedBookmarkSuggestion.title)
+    setBookmarkCollectionDraft(selectedBookmarkSuggestion.collection)
+    setBookmarkTagsDraft(selectedBookmarkSuggestion.tags.join(', '))
+    try {
+      await Promise.all([
+        updateBookmarkTitle(selectedBookmark.id, selectedBookmarkSuggestion.title),
+        updateBookmarkMetadata(selectedBookmark.id, {
+          collection: selectedBookmarkSuggestion.collection,
+          tags: selectedBookmarkSuggestion.tags,
+          note: selectedBookmark.metadata.note,
+        }),
+      ])
+      setStatus(t.bookmarkSuggestionApplied)
+      await refreshBookmarkFolders()
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : t.failed)
+    }
+  }
+
+  async function applyVisibleBookmarkSuggestions() {
+    const targets = selectedBookmarkIds.length > 0
+      ? filteredBookmarks.filter((bookmark) => selectedBookmarkIds.includes(bookmark.id))
+      : filteredBookmarks
+    const actionable = targets.filter((bookmark) => bookmarkNeedsSuggestion(bookmark, getSuggestionForBookmark(bookmark, rules)))
+    if (actionable.length === 0) {
+      setStatus(t.noBookmarkSuggestions)
+      return
+    }
+    try {
+      for (const bookmark of actionable) {
+        const suggestion = getSuggestionForBookmark(bookmark, rules)
+        await updateBookmarkTitle(bookmark.id, suggestion.title)
+        await updateBookmarkMetadata(bookmark.id, {
+          collection: suggestion.collection,
+          tags: [...new Set([...(bookmark.metadata.tags ?? []), ...suggestion.tags])],
+          note: bookmark.metadata.note,
+        })
+      }
+      setSelectedBookmarkIds([])
+      setStatus(t.bookmarkSuggestionsApplied.replace('{count}', String(actionable.length)))
+      await refreshBookmarkFolders()
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : t.failed)
+    }
+  }
+
+  async function deleteSelectedBookmark() {
+    if (!selectedBookmark) return
+    try {
+      await deleteBookmark(selectedBookmark.id)
+      setStatus(t.bookmarkDeleted)
+      await refreshBookmarkFolders()
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : t.failed)
+    }
+  }
+
+  function toggleBookmarkSelection(id: string, checked: boolean) {
+    setSelectedBookmarkIds((current) => checked ? [...new Set([...current, id])] : current.filter((item) => item !== id))
+  }
+
+  function toggleVisibleBookmarkSelection() {
+    if (allVisibleBookmarksSelected) {
+      const visible = new Set(visibleBookmarkIds)
+      setSelectedBookmarkIds((current) => current.filter((id) => !visible.has(id)))
+      return
+    }
+    setSelectedBookmarkIds((current) => [...new Set([...current, ...visibleBookmarkIds])])
   }
 
   const extensionVersion = getExtensionVersion()
@@ -817,6 +1212,14 @@ export function Options() {
           </div>
         </div>
       </header>
+
+      <div className="pointer-events-none fixed left-1/2 top-7 z-50 flex -translate-x-1/2 flex-col items-center gap-2 px-4">
+        <AnimatePresence initial={false}>
+          {saveToasts.map((toast) => (
+            <SaveStatusToast key={toast.id} toast={toast} />
+          ))}
+        </AnimatePresence>
+      </div>
 
       <div className="mx-auto grid w-full min-w-[1180px] max-w-[1680px] grid-cols-[300px_minmax(520px,1fr)_320px] items-start gap-4 px-8 py-5 2xl:grid-cols-[300px_minmax(520px,1fr)_300px_300px]">
         <aside className="flex flex-col gap-3">
@@ -1028,6 +1431,192 @@ codebase.anyask.dev`} />
             <div className="flex h-full items-center justify-center text-sm text-zinc-500">{t.emptyRule}</div>
           )}
           </section>
+
+          <section className="mt-4 rounded-[28px] bg-zinc-950/70 p-5 ring-1 ring-white/10 backdrop-blur">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <div className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">{t.bookmarkManager}</div>
+                <h2 className="mt-1 text-2xl font-semibold tracking-[-0.04em]">{t.bookmarkWorkbench}</h2>
+                <p className="mt-1 text-sm leading-6 text-zinc-500">{t.bookmarkWorkbenchDesc}</p>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-2xl bg-white/[0.035] px-3 py-2 ring-1 ring-white/10">
+                  <div className="text-lg font-semibold text-zinc-100">{bookmarkLibrary.bookmarks.length}</div>
+                  <div className="text-[11px] text-zinc-600">{t.bookmarks}</div>
+                </div>
+                <div className="rounded-2xl bg-white/[0.035] px-3 py-2 ring-1 ring-white/10">
+                  <div className="text-lg font-semibold text-zinc-100">{bookmarkLibrary.collections.length}</div>
+                  <div className="text-[11px] text-zinc-600">{t.collections}</div>
+                </div>
+                <div className="rounded-2xl bg-white/[0.035] px-3 py-2 ring-1 ring-white/10">
+                  <div className="text-lg font-semibold text-zinc-100">{bookmarkLibrary.duplicateCount}</div>
+                  <div className="text-[11px] text-zinc-600">{t.duplicates}</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 grid grid-cols-[minmax(0,1fr)_280px] gap-4">
+              <div className="min-w-0 space-y-3">
+                <div className="grid grid-cols-[minmax(0,1fr)_160px_140px] gap-2">
+                  <TextInput
+                    value={bookmarkQuery}
+                    onChange={(event) => setBookmarkQuery(event.target.value)}
+                    placeholder={t.searchBookmarks}
+                    className="h-10 text-xs"
+                  />
+                  <AnchorSelect value={bookmarkCollectionFilter} options={bookmarkCollectionOptions} onChange={setBookmarkCollectionFilter} />
+                  <AnchorSelect value={bookmarkTagFilter} options={bookmarkTagOptions} onChange={setBookmarkTagFilter} />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleVisibleBookmarkSelection}
+                      disabled={visibleBookmarkIds.length === 0}
+                      className="rounded-lg bg-zinc-900/70 px-2 py-1 text-xs text-zinc-400 ring-1 ring-white/10 transition hover:bg-zinc-800 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {allVisibleBookmarksSelected ? t.clearVisibleRules : t.selectVisibleRules}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={applyVisibleBookmarkSuggestions}
+                      disabled={filteredBookmarks.length === 0}
+                      className="rounded-lg bg-cyan-500/10 px-2 py-1 text-xs text-cyan-200 ring-1 ring-cyan-300/20 transition hover:bg-cyan-500/15 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {selectedBookmarkIds.length > 0
+                        ? t.applySelectedSuggestions.replace('{count}', String(selectedBookmarkIds.length))
+                        : t.applyVisibleSuggestions}
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs text-zinc-600">
+                    <span>{t.bookmarkResultCount.replace('{count}', String(filteredBookmarks.length)).replace('{suggestions}', String(suggestionCount))}</span>
+                    <div className="flex rounded-xl bg-zinc-900/70 p-1 ring-1 ring-white/10">
+                      {(['list', 'grid'] as BookmarkViewMode[]).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setBookmarkViewMode(mode)}
+                          className={`h-7 rounded-lg px-2 text-[11px] font-medium transition ${
+                            bookmarkViewMode === mode ? 'bg-cyan-500 text-white' : 'text-zinc-500 hover:bg-white/5 hover:text-zinc-200'
+                          }`}
+                        >
+                          {mode === 'list' ? t.listView : t.gridView}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className={bookmarkViewMode === 'grid' ? 'grid grid-cols-2 gap-2' : 'space-y-2'}>
+                  {filteredBookmarks.map((bookmark) => {
+                    const suggestion = getSuggestionForBookmark(bookmark, rules)
+                    const hasSuggestion = bookmarkNeedsSuggestion(bookmark, suggestion)
+                    const selected = selectedBookmark?.id === bookmark.id
+                    return (
+                      <button
+                        key={bookmark.id}
+                        type="button"
+                        onClick={() => selectBookmark(bookmark)}
+                        className={`group flex w-full min-w-0 items-start gap-3 rounded-2xl p-3 text-left ring-1 transition ${
+                          selected ? 'bg-cyan-500/10 ring-cyan-300/35' : 'bg-white/[0.035] ring-white/10 hover:bg-white/[0.055]'
+                        } ${bookmarkViewMode === 'grid' ? 'min-h-32 flex-col' : ''}`}
+                      >
+                        <span className="flex w-full min-w-0 items-start gap-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedBookmarkIds.includes(bookmark.id)}
+                            onChange={(event) => {
+                              event.stopPropagation()
+                              toggleBookmarkSelection(bookmark.id, event.target.checked)
+                            }}
+                            onClick={(event) => event.stopPropagation()}
+                            className="mt-1 accent-cyan-500"
+                            aria-label={t.selectBookmark.replace('{name}', bookmark.title)}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold text-zinc-100">{bookmark.title}</span>
+                            <span className="mt-1 block truncate text-[11px] text-zinc-600">{bookmark.domain || bookmark.url}</span>
+                            <span className="mt-2 flex flex-wrap gap-1">
+                              {bookmark.metadata.collection && <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[10px] text-cyan-200">{bookmark.metadata.collection}</span>}
+                              {(bookmark.metadata.tags ?? []).slice(0, 3).map((tag) => (
+                                <span key={tag} className="rounded-full bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-400">#{tag}</span>
+                              ))}
+                              {bookmark.duplicateOf && <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-200">{t.duplicate}</span>}
+                              {hasSuggestion && <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-200">{t.suggested}</span>}
+                            </span>
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                  {filteredBookmarks.length === 0 && (
+                    <div className="rounded-2xl border border-dashed border-white/10 px-4 py-10 text-center text-sm text-zinc-600">
+                      {t.noBookmarksMatched}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <aside className="space-y-3">
+                {selectedBookmark ? (
+                  <>
+                    <div className="rounded-2xl bg-white/[0.035] p-4 ring-1 ring-white/10">
+                      <div className="text-xs font-semibold uppercase tracking-[0.16em] text-zinc-500">{t.bookmarkDetails}</div>
+                      <div className="mt-3 space-y-3">
+                        <div className="space-y-2">
+                          <FieldLabel>{t.bookmarkTitle}</FieldLabel>
+                          <TextInput value={bookmarkTitleDraft} onChange={(event) => setBookmarkTitleDraft(event.target.value)} />
+                        </div>
+                        <div className="space-y-2">
+                          <FieldLabel>{t.collection}</FieldLabel>
+                          <TextInput value={bookmarkCollectionDraft} onChange={(event) => setBookmarkCollectionDraft(event.target.value)} placeholder={t.collectionPlaceholder} />
+                        </div>
+                        <div className="space-y-2">
+                          <FieldLabel>{t.tags}</FieldLabel>
+                          <TextInput value={bookmarkTagsDraft} onChange={(event) => setBookmarkTagsDraft(event.target.value)} placeholder={t.tagsPlaceholder} />
+                        </div>
+                        <div className="space-y-2">
+                          <FieldLabel>{t.note}</FieldLabel>
+                          <TextArea rows={3} value={bookmarkNoteDraft} onChange={(event) => setBookmarkNoteDraft(event.target.value)} placeholder={t.notePlaceholder} />
+                        </div>
+                        <div className="truncate text-[11px] text-zinc-600" title={selectedBookmark.url}>{selectedBookmark.url}</div>
+                      </div>
+                      <div className="mt-4 flex gap-2">
+                        <PrimaryButton onClick={saveSelectedBookmarkDetails} className="px-2 py-2 text-xs">{t.save}</PrimaryButton>
+                        <DangerButton onClick={deleteSelectedBookmark} className="px-2 py-2 text-xs">{t.delete}</DangerButton>
+                      </div>
+                    </div>
+
+                    {selectedBookmarkSuggestion && (
+                      <div className="rounded-2xl bg-cyan-500/10 p-4 ring-1 ring-cyan-300/20">
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <h3 className="text-sm font-semibold text-cyan-100">{t.suggestion}</h3>
+                            <p className="mt-1 text-xs leading-5 text-cyan-100/65">{selectedBookmarkSuggestion.reason}</p>
+                          </div>
+                          <button type="button" onClick={applySelectedBookmarkSuggestion} className="rounded-lg bg-cyan-400 px-2 py-1 text-xs font-semibold text-zinc-950">
+                            {t.apply}
+                          </button>
+                        </div>
+                        <div className="mt-3 space-y-2 text-xs text-cyan-100/80">
+                          <div className="truncate">{t.bookmarkTitle}: {selectedBookmarkSuggestion.title}</div>
+                          <div>{t.collection}: {selectedBookmarkSuggestion.collection}</div>
+                          <div className="flex flex-wrap gap-1">
+                            {selectedBookmarkSuggestion.tags.map((tag) => (
+                              <span key={tag} className="rounded-full bg-cyan-950/60 px-2 py-0.5">#{tag}</span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-white/10 px-4 py-10 text-center text-sm text-zinc-600">{t.noBookmarkSelected}</div>
+                )}
+              </aside>
+            </div>
+          </section>
         </div>
 
         <div className="col-start-3 grid gap-4 p-1 2xl:contents">
@@ -1191,6 +1780,39 @@ codebase.anyask.dev`} />
                   placeholder={`domain:docs.google.com\nurl:/checkout\nregex:meeting|upload`}
                 />
                 <div className="text-xs leading-5 text-zinc-600">{t.hibernateWhitelistDesc}</div>
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-[24px] bg-white/[0.04] p-4 ring-1 ring-white/10">
+            <h2 className="text-sm font-semibold">{t.bookmarkTools}</h2>
+            <p className="mt-1 text-xs leading-5 text-zinc-600">{t.bookmarkToolsDesc}</p>
+            <div className="mt-4 space-y-3">
+              {bookmarkFolderOptions.length > 0 ? (
+                <div className="space-y-2">
+                  <FieldLabel>{t.restoreBookmarkFolder}</FieldLabel>
+                  <AnchorSelect
+                    value={selectedBookmarkFolderId}
+                    options={bookmarkFolderOptions}
+                    onChange={setSelectedBookmarkFolderId}
+                  />
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-white/10 px-3 py-4 text-xs leading-5 text-zinc-600">
+                  {t.noBookmarkFolders}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <GhostButton
+                  onClick={restoreSelectedBookmarkFolder}
+                  disabled={!selectedBookmarkFolderId}
+                  className="px-2 py-2 text-xs"
+                >
+                  {t.restore}
+                </GhostButton>
+                <GhostButton onClick={deduplicateSavedBookmarks} className="px-2 py-2 text-xs">
+                  {t.cleanBookmarks}
+                </GhostButton>
               </div>
             </div>
           </section>
