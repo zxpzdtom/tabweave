@@ -18,37 +18,37 @@
     },
     "smallPromoTile": {
       "size": "440x280",
-      "path": "./promo-small-440x280.png"
+      "path": "./0.9.0/promo-small-440x280.png"
     },
     "marqueePromoTile": {
       "size": "1400x560",
-      "path": "./promo-marquee-1400x560.png"
+      "path": "./0.9.0/promo-marquee-1400x560.png"
     },
     "screenshots": [
       {
-        "title": "Rules automation",
+        "title": "Sidebar and tab groups",
         "size": "1280x800",
-        "path": "./store-01-rules-1280x800.png"
+        "path": "./0.9.0/store-01-sidepanel-1280x800.png"
       },
       {
-        "title": "Popup workspace",
+        "title": "Rule matching preview",
         "size": "1280x800",
-        "path": "./store-02-popup-1280x800.png"
+        "path": "./0.9.0/store-02-rules-1280x800.png"
       },
       {
         "title": "Command search",
         "size": "1280x800",
-        "path": "./store-03-command-1280x800.png"
+        "path": "./0.9.0/store-03-search-1280x800.png"
       },
       {
-        "title": "Cleanup tools",
+        "title": "Review AI group suggestions",
         "size": "1280x800",
-        "path": "./store-04-cleanup-1280x800.png"
+        "path": "./0.9.0/store-04-ai-1280x800.png"
       },
       {
-        "title": "Local-first workflow",
+        "title": "Restore a window snapshot",
         "size": "1280x800",
-        "path": "./store-05-local-1280x800.png"
+        "path": "./0.9.0/store-05-snapshots-1280x800.png"
       }
     ]
   }

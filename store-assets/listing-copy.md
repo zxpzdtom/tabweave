@@ -33,6 +33,6 @@ Recommended upload files:
 
 - Package: generate locally from `dist/` after `npm run build`; release zips are not committed.
 - Icon: `./chrome-web-store-icon-128.png`
-- Small promo tile: `./promo-small-440x280.png`
-- Marquee promo tile: `./promo-marquee-1400x560.png`
-- Screenshots: `./store-01-rules-1280x800.png` through `./store-05-local-1280x800.png`
+- Small promo tile: `./0.9.0/promo-small-440x280.png`
+- Marquee promo tile: `./0.9.0/promo-marquee-1400x560.png`
+- Screenshots: `./0.9.0/store-01-sidepanel-1280x800.png` through `./0.9.0/store-05-snapshots-1280x800.png`
