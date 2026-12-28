@@ -4,6 +4,18 @@
 
 All notable changes to TabWeave are recorded here.
 
+## 0.9.2 - 2026-12-28
+
+### 中文
+
+- 点击「＋」或按 ⌘T 默认打开 TabWeave 工作台。若 Chrome 提示确认新标签页变更，选择保留即可继续使用。
+- 在「通用与快捷键」关闭「在新标签页显示工作台」并保存后，新标签页保留搜索。完整工作台可从同一设置页手动打开。
+
+### English
+
+- New tabs open the TabWeave workspace by default. If Chrome prompts you about the New Tab page change, choose to keep it.
+- Turn off “Show workspace on new tabs” in General & Shortcuts and save to show only search on new tabs. You can still open the full workspace from the same settings page.
+
 ## 0.9.1 - 2026-12-28
 
 ### 中文

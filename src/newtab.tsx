@@ -11,7 +11,7 @@ import './index.css'
 import { COLOR_CLASS, STORAGE_KEYS } from './lib/constants'
 import { getAiGroupingSettings, getPreferences, getRules } from './lib/storage'
 import { applyTheme } from './lib/theme'
-import { openExternalUrl } from './lib/links'
+import { GENERAL_SETTINGS_HASH, openExternalUrl, TAB_WORKSPACE_QUERY } from './lib/links'
 import { getMessages } from './lib/i18n'
 import {
   applyRulesToTabs,
@@ -27,13 +27,17 @@ import { isChromeBuiltInAiProvider, prepareChromeBuiltInAi } from './lib/ai/chro
 
 type Messages = ReturnType<typeof getMessages>
 
+const NEWTAB_SURFACE_CLASS = 'newtab-surface min-h-screen overflow-x-hidden bg-[radial-gradient(circle_at_12%_0%,rgba(34,211,238,.12),transparent_30%),radial-gradient(circle_at_80%_0%,rgba(139,92,246,.16),transparent_34%),#09090b] px-6 pb-7 pt-[12vh] text-zinc-100 antialiased light:bg-[radial-gradient(circle_at_12%_0%,rgba(14,165,233,.12),transparent_30%),radial-gradient(circle_at_80%_0%,rgba(139,92,246,.14),transparent_34%),#f8fafc] sm:px-10 2xl:px-14'
+
 function runtimeAvailable() {
   return typeof chrome !== 'undefined' && Boolean(chrome.tabs && chrome.tabGroups)
 }
 
 function isTabWeaveNewTab(tab: TabSnapshot) {
+  // The Tabs API uses the browser's URL for manifest overrides.
+  if (tab.url === 'chrome://newtab/' || tab.url === 'chrome://newtab') return true
   if (typeof chrome === 'undefined' || !chrome.runtime?.getURL) return false
-  return tab.url.startsWith(chrome.runtime.getURL('newtab.html'))
+  return tab.url.split(/[?#]/)[0] === chrome.runtime.getURL('newtab.html')
 }
 
 function resolveDirectUrl(value: string) {
@@ -1488,6 +1492,9 @@ export function NewTab() {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
 
   const t = getMessages(preferences?.languageMode ?? 'system')
+  const showWorkspace = preferences !== null && (
+    preferences.newTabDashboardEnabled || window.location.search === TAB_WORKSPACE_QUERY
+  )
 
   const refreshSnoozedTabs = useCallback(async () => {
     if (!runtimeAvailable()) return
@@ -1595,19 +1602,12 @@ export function NewTab() {
   }, [refreshSnoozedTabs])
 
   const filteredSnapshot = useMemo<WindowSnapshot>(() => {
-    const hiddenTabIds = new Set<number>()
     const groups = snapshot.groups
-      .map((group) => {
-        const tabs = group.tabs.filter((tab) => !isTabWeaveNewTab(tab))
-        group.tabs.forEach((tab) => {
-          if (isTabWeaveNewTab(tab)) hiddenTabIds.add(tab.id)
-        })
-        return { ...group, tabs }
-      })
+      .map((group) => ({ ...group, tabs: group.tabs.filter((tab) => !isTabWeaveNewTab(tab)) }))
       .filter((group) => group.tabs.length > 0)
     return {
       groups,
-      ungroupedTabs: snapshot.ungroupedTabs.filter((tab) => !hiddenTabIds.has(tab.id) && !isTabWeaveNewTab(tab)),
+      ungroupedTabs: snapshot.ungroupedTabs.filter((tab) => !isTabWeaveNewTab(tab)),
     }
   }, [snapshot])
 
@@ -1675,10 +1675,7 @@ export function NewTab() {
   }, [])
 
   const refresh = useCallback(async () => {
-    if (!runtimeAvailable()) {
-      setLoading(false)
-      return
-    }
+    if (!runtimeAvailable()) return
     const next = await getCurrentWindowSnapshot()
     setSnapshot(next)
     if (masonryColumnIdsRef.current.length === 0 && groupsGridWidthRef.current > 0) {
@@ -1703,20 +1700,23 @@ export function NewTab() {
 
   useEffect(() => {
     let cancelled = false
-    void (async () => {
-      const [loadedPreferences, loadedAi] = await Promise.all([getPreferences(), getAiGroupingSettings()])
+    void getPreferences().then((loadedPreferences) => {
       if (cancelled) return
       setPreferences(loadedPreferences)
-      setAiSettings(loadedAi)
       applyTheme(loadedPreferences.themeMode)
-      await refresh()
-      await refreshSnoozedTabs()
-      await refreshSnapshots()
-    })()
+    })
     return () => {
       cancelled = true
     }
-  }, [refresh, refreshSnoozedTabs, refreshSnapshots])
+  }, [])
+
+  useEffect(() => {
+    if (!showWorkspace) return
+    void getAiGroupingSettings().then(async (settings) => {
+      setAiSettings(settings)
+      await Promise.all([refresh(), refreshSnoozedTabs(), refreshSnapshots()])
+    })
+  }, [showWorkspace, refresh, refreshSnoozedTabs, refreshSnapshots])
 
   useEffect(() => {
     if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) return
@@ -1728,23 +1728,24 @@ export function NewTab() {
           applyTheme(nextPreferences.themeMode)
         })
       }
-      if (areaName === 'local' && changes[STORAGE_KEYS.aiGroupingSettings]) {
+      if (!showWorkspace || areaName !== 'local') return
+      if (changes[STORAGE_KEYS.aiGroupingSettings]) {
         void getAiGroupingSettings().then(setAiSettings)
       }
-      if (areaName === 'local' && changes[STORAGE_KEYS.snoozedTabs]) {
+      if (changes[STORAGE_KEYS.snoozedTabs]) {
         void refreshSnoozedTabs()
       }
-      if (areaName === 'local' && changes[STORAGE_KEYS.snapshots]) {
+      if (changes[STORAGE_KEYS.snapshots]) {
         void refreshSnapshots()
       }
     }
 
     chrome.storage.onChanged.addListener(handleStorageChanged)
     return () => chrome.storage.onChanged.removeListener(handleStorageChanged)
-  }, [refreshSnoozedTabs, refreshSnapshots])
+  }, [showWorkspace, refreshSnoozedTabs, refreshSnapshots])
 
   useEffect(() => {
-    if (typeof chrome === 'undefined' || !chrome.tabs?.onRemoved) return
+    if (!showWorkspace || typeof chrome === 'undefined' || !chrome.tabs?.onRemoved) return
     let timer: number | undefined
     const scheduleRefresh = () => {
       window.clearTimeout(timer)
@@ -1761,7 +1762,7 @@ export function NewTab() {
       chrome.tabs.onUpdated.removeListener(scheduleRefresh)
       chrome.tabGroups.onUpdated.removeListener(scheduleRefresh)
     }
-  }, [refresh])
+  }, [showWorkspace, refresh])
 
   useEffect(() => {
     if (!message) return undefined
@@ -2075,34 +2076,56 @@ export function NewTab() {
     )
   }
 
-  return (
-    <main className="newtab-surface min-h-screen overflow-x-hidden bg-[radial-gradient(circle_at_12%_0%,rgba(34,211,238,.12),transparent_30%),radial-gradient(circle_at_80%_0%,rgba(139,92,246,.16),transparent_34%),#09090b] px-6 pb-7 pt-[12vh] text-zinc-100 antialiased light:bg-[radial-gradient(circle_at_12%_0%,rgba(14,165,233,.12),transparent_30%),radial-gradient(circle_at_80%_0%,rgba(139,92,246,.14),transparent_34%),#f8fafc] sm:px-10 2xl:px-14">
-      <div className="w-full">
-        <header className="mx-auto max-w-3xl">
+  const searchHeader = (
+    <header className="mx-auto max-w-3xl">
+      {preferences && (
+        <form onSubmit={submitSearch} className="overflow-hidden rounded-full bg-[rgba(32,32,36,.85)] shadow-[0_2px_8px_rgba(0,0,0,.36),0_0_0_1px_rgba(255,255,255,.08)] transition-shadow focus-within:shadow-[0_3px_14px_rgba(0,0,0,.44),0_0_0_1px_rgba(255,255,255,.12)] light:bg-white/95 light:shadow-[0_2px_8px_rgba(60,64,67,.18),0_1px_3px_rgba(60,64,67,.12)] light:focus-within:shadow-[0_3px_12px_rgba(60,64,67,.2),0_1px_4px_rgba(60,64,67,.12)]">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center">
+            <input
+              autoFocus={false}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t.newTabSearchPlaceholder}
+              className="h-12 min-w-0 bg-transparent px-6 text-base text-zinc-100 outline-none placeholder:text-zinc-500 light:text-zinc-800 light:placeholder:text-zinc-400"
+            />
+            <button
+              type="submit"
+              className="mr-1 inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition hover:bg-white/10 hover:text-zinc-300 active:scale-[.96] light:hover:bg-zinc-900/[0.06] light:hover:text-zinc-700"
+              aria-label={t.commandTrigger}
+            >
+              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+            </button>
+          </div>
+        </form>
+      )}
+    </header>
+  )
+
+  if (!showWorkspace) {
+    return (
+      <main className={NEWTAB_SURFACE_CLASS}>
+        <div className="w-full">
+          {searchHeader}
           {preferences && (
-            <form onSubmit={submitSearch} className="overflow-hidden rounded-full bg-[rgba(32,32,36,.85)] shadow-[0_2px_8px_rgba(0,0,0,.36),0_0_0_1px_rgba(255,255,255,.08)] transition-shadow focus-within:shadow-[0_3px_14px_rgba(0,0,0,.44),0_0_0_1px_rgba(255,255,255,.12)] light:bg-white/95 light:shadow-[0_2px_8px_rgba(60,64,67,.18),0_1px_3px_rgba(60,64,67,.12)] light:focus-within:shadow-[0_3px_12px_rgba(60,64,67,.2),0_1px_4px_rgba(60,64,67,.12)]">
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center">
-                <input
-                  autoFocus={false}
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t.newTabSearchPlaceholder}
-                  className="h-12 min-w-0 bg-transparent px-6 text-base text-zinc-100 outline-none placeholder:text-zinc-500 light:text-zinc-800 light:placeholder:text-zinc-400"
-                />
-                <button
-                  type="submit"
-                  className="mr-1 inline-flex h-10 w-10 items-center justify-center rounded-full text-zinc-500 transition hover:bg-white/10 hover:text-zinc-300 active:scale-[.96] light:hover:bg-zinc-900/[0.06] light:hover:text-zinc-700"
-                  aria-label={t.commandTrigger}
-                >
-                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                    <circle cx="11" cy="11" r="7" />
-                    <path d="m20 20-3.5-3.5" />
-                  </svg>
-                </button>
-              </div>
-            </form>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+              <span className="text-sm text-zinc-500">{t.newTabDashboardHidden}</span>
+              <GhostButton onClick={() => openExternalUrl(chrome.runtime.getURL(`options.html${GENERAL_SETTINGS_HASH}`))}>
+                {t.newTabDashboardSettings}
+              </GhostButton>
+            </div>
           )}
-        </header>
+        </div>
+      </main>
+    )
+  }
+
+  return (
+    <main className={NEWTAB_SURFACE_CLASS}>
+      <div className="w-full">
+        {searchHeader}
 
         {/* Tab Bar: Dashboard + 快照列表 */}
         <nav className="mt-5 -mx-1 flex items-center gap-1 overflow-x-auto px-1 py-1">

@@ -14,7 +14,7 @@ import {
 } from '@phosphor-icons/react'
 import { DEFAULT_RULES, STORAGE_KEYS } from './lib/constants'
 import { getLastHibernateResult, normalizeSavedRules } from './lib/storage'
-import { getExtensionVersion } from './lib/links'
+import { GENERAL_SETTINGS_HASH, getExtensionVersion } from './lib/links'
 import { getCurrentWindowSnapshot } from './lib/grouping'
 import {
   type HibernateResult,
@@ -84,7 +84,9 @@ export function Options() {
   const [windowSnapshot, setWindowSnapshot] = useState<WindowSnapshot | null>(null)
   const [lastHibernateResult, setLastHibernateResult] = useState<HibernateResult | undefined>(undefined)
   const importInputRef = useRef<HTMLInputElement>(null)
-  const [activeSection, setActiveSection] = useState<SettingsSection>('rules')
+  const [activeSection, setActiveSection] = useState<SettingsSection>(
+    window.location.hash === GENERAL_SETTINGS_HASH ? 'system' : 'rules',
+  )
   const enabledRuleCount = useMemo(() => rules.filter((rule) => rule.enabled).length, [rules])
   const snapshotVersion = useRef(0)
   const refreshLiveTelemetry = useCallback(async () => {

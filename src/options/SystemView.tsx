@@ -1,5 +1,6 @@
 import {
   Broom,
+  Browser,
   Browsers,
   MagnifyingGlass,
   Sidebar,
@@ -14,6 +15,7 @@ import {
   CHROME_WEB_STORE_URL,
   GITHUB_ISSUES_URL,
   GITHUB_REPO_URL,
+  TAB_WORKSPACE_QUERY,
   getExtensionVersion,
   openExternalUrl,
 } from '../lib/links'
@@ -71,6 +73,22 @@ export function SystemView({
     <div className="space-y-[var(--ios-section-gap)]">
       <IosGroupedSection>
         <IosListRow
+          icon={
+            <IosGlyphWell tinted={preferences.newTabDashboardEnabled}>
+              <Browser size={16} weight="duotone" />
+            </IosGlyphWell>
+          }
+          title={t.newTabDashboardEnabled}
+          description={t.newTabDashboardEnabledDesc}
+          control={
+            <IosSwitch
+              checked={preferences.newTabDashboardEnabled}
+              ariaLabel={t.newTabDashboardEnabled}
+              onChange={(newTabDashboardEnabled) => updatePreferences({ newTabDashboardEnabled })}
+            />
+          }
+        />
+        <IosListRow
           isLast
           icon={
             <IosGlyphWell tinted>
@@ -80,7 +98,7 @@ export function SystemView({
           title={t.openWorkspace}
           description={t.workspaceDesc}
           chevron
-          onClick={() => openExternalUrl(new URL('newtab.html', window.location.href).href)}
+          onClick={() => openExternalUrl(new URL(`newtab.html${TAB_WORKSPACE_QUERY}`, window.location.href).href)}
         />
       </IosGroupedSection>
 
