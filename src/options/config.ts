@@ -59,7 +59,6 @@ const preferences = z
     syncRules: z.boolean(),
     autoGroupOnPopupOpen: z.boolean(),
     openInSidePanel: z.boolean(),
-    openWorkspaceOnNewTab: z.boolean(),
     themeMode: z.enum(['dark', 'light', 'system']),
     languageMode: z.enum(['zh', 'en', 'system']),
     uiDensity: z.enum(['default', 'compact']),

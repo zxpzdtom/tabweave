@@ -1,6 +1,5 @@
 import {
   Broom,
-  Browser,
   Browsers,
   MagnifyingGlass,
   Sidebar,
@@ -71,22 +70,6 @@ export function SystemView({
   return (
     <div className="space-y-[var(--ios-section-gap)]">
       <IosGroupedSection>
-        <IosListRow
-          icon={
-            <IosGlyphWell tinted={preferences.openWorkspaceOnNewTab}>
-              <Browser size={16} weight="duotone" />
-            </IosGlyphWell>
-          }
-          title={t.openWorkspaceOnNewTab}
-          description={t.openWorkspaceOnNewTabDesc}
-          control={
-            <IosSwitch
-              checked={preferences.openWorkspaceOnNewTab}
-              ariaLabel={t.openWorkspaceOnNewTab}
-              onChange={(openWorkspaceOnNewTab) => updatePreferences({ openWorkspaceOnNewTab })}
-            />
-          }
-        />
         <IosListRow
           isLast
           icon={

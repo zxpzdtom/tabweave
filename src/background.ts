@@ -13,8 +13,6 @@ const HIBERNATE_ALARM_NAME = 'tabweave.hibernate'
 const SNOOZE_ALARM_PREFIX = 'tabweave.snooze.'
 const COMMAND_CONTENT_SCRIPT = 'command-content.js'
 const SIDE_PANEL_PATH = 'sidepanel.html'
-const CHROME_NEW_TAB_URL = 'chrome://newtab/'
-const pendingNewTabs = new Set<number>()
 
 async function snoozeTab(tabId: number, wakeUpAt: number, recurring?: { hour: number; minute: number }) {
   const tab = await chrome.tabs.get(tabId)
@@ -284,13 +282,7 @@ chrome.runtime.onStartup.addListener(() => {
 })
 
 chrome.tabs.onCreated.addListener(async (tab) => {
-  // Check the first committed URL so links, other new tab extensions and Back navigation are left alone.
-  const url = tab.pendingUrl ?? tab.url
-  if (typeof tab.id === 'number' && !tab.incognito && (!url || url === CHROME_NEW_TAB_URL)) {
-    pendingNewTabs.add(tab.id)
-  }
   const preferences = await getPreferences()
-  if (url === CHROME_NEW_TAB_URL && preferences.openWorkspaceOnNewTab && !tab.incognito) return
   if (preferences.autoDeduplicateTabs) {
     await deduplicateByScope(preferences.duplicateScope)
   }
@@ -302,22 +294,9 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   }
 })
 
-chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+chrome.tabs.onUpdated.addListener(async (_tabId, changeInfo) => {
   if (changeInfo.status !== 'complete' && !changeInfo.url) return
-  const isNewTab = pendingNewTabs.delete(tabId) && tab.url === CHROME_NEW_TAB_URL
   const preferences = await getPreferences()
-  if (isNewTab && preferences.openWorkspaceOnNewTab) {
-    try {
-      const currentTab = await chrome.tabs.get(tabId)
-      // The user may have navigated or closed the tab while storage was being read.
-      if ((currentTab.pendingUrl ?? currentTab.url) === CHROME_NEW_TAB_URL) {
-        await chrome.tabs.update(tabId, { url: chrome.runtime.getURL('newtab.html') })
-      }
-    } catch {
-      // The browser may discard a new tab before the update completes.
-    }
-    return
-  }
   if (preferences.autoDeduplicateTabs) {
     await deduplicateByScope(preferences.duplicateScope)
   }
@@ -328,10 +307,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     await consolidateDuplicateGroupsForTabs(tabs)
     await collapseAfterAutomaticGrouping(preferences)
   }
-})
-
-chrome.tabs.onRemoved.addListener((tabId) => {
-  pendingNewTabs.delete(tabId)
 })
 
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -717,7 +692,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     void (async () => {
       const window = await chrome.windows.getCurrent({ populate: false })
       const currentTabs = await chrome.tabs.query({ windowId: window.id })
-      await chrome.tabs.create({ windowId: window.id, url: CHROME_NEW_TAB_URL })
+      await chrome.tabs.create({ windowId: window.id, url: 'chrome://newtab' })
       await chrome.tabs.remove(currentTabs.map((t) => t.id!))
       sendResponse({ ok: true })
     })().catch((error) => {

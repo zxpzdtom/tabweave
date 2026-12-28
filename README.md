@@ -35,7 +35,7 @@ TabWeave is a Chrome extension for keeping tab groups clean with rule-based auto
 
 - Click the toolbar icon to open the **side panel** for the current window.
 - Open **Settings** to edit rules, preview matches or protect sites from hibernation. Save with ⌘S or Ctrl+S. Language, theme and density take effect immediately.
-- New tabs open the **TabWeave workspace** by default. Turn this off in **General & Shortcuts**, where you can also open the workspace manually to manage snapshots and snoozed tabs.
+- Open the **tab workspace** from **General & Shortcuts** to manage window snapshots and snoozed tabs. TabWeave leaves Chrome’s New Tab page unchanged.
 
 AI grouping is optional. Use a supported Chrome built-in model or send tab details to a cloud provider you choose. Page excerpts are off by default and require selecting sites, granting access and running AI grouping manually. Review suggestions before applying them. See the [privacy policy](PRIVACY.md).
 

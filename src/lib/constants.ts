@@ -75,7 +75,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   syncRules: false,
   autoGroupOnPopupOpen: false,
   openInSidePanel: true,
-  openWorkspaceOnNewTab: true,
   themeMode: 'system',
   languageMode: 'system',
   uiDensity: 'compact',

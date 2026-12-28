@@ -8,11 +8,11 @@ All notable changes to TabWeave are recorded here.
 
 ### 中文
 
-- 新标签页默认打开 TabWeave 工作台。在「通用与快捷键」关闭「新标签页打开 TabWeave」并保存后，点击「＋」或按 ⌘T 将打开 Chrome 原生新标签页。
+- 点击「＋」或按 ⌘T 使用 Chrome 原生新标签页。从「通用与快捷键 → 打开标签页工作台」查看分组、管理窗口快照和定时恢复。
 
 ### English
 
-- New tabs open the TabWeave workspace by default. To use Chrome’s New Tab page, turn off “Open TabWeave on new tabs” in General & Shortcuts and save.
+- New tabs open Chrome’s native New Tab page. Choose “Open tab workspace” in General & Shortcuts to view groups, manage window snapshots, and schedule tabs to reopen.
 
 ## 0.9.0 - 2026-12-27
 
