@@ -81,8 +81,7 @@ export interface AiGroupingSettings {
   baseUrl: string
   sendUrls: boolean
   sendTitles: boolean
-  sendPageContext: boolean
-  articleOrigins: string[]
+  readPageContext: boolean
   groupMinTabs: number
   includeGroupedTabs: boolean
   scope: RuleScope

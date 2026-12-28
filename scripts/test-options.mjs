@@ -24,7 +24,7 @@ const { DEFAULT_RULES, STORAGE_KEYS, DEFAULT_GEMINI_AI_GROUPING_MODEL } =
   await vite.ssrLoadModule('/src/lib/constants.ts')
 const { readKeyRows, addPastedKeys, serializeKeyRows } = await vite.ssrLoadModule('/src/options/keyList.ts')
 const { testAiConnection, listGeminiModels } = await vite.ssrLoadModule('/src/lib/ai/connection-test.ts')
-const { articleOrigin, contextForTab, isArticleCandidate, promptUrl, sitePattern } =
+const { articleOrigin, contextForTab, isArticleCandidate, PAGE_CONTEXT_ORIGINS, promptUrl, sitePattern } =
   await vite.ssrLoadModule('/src/lib/ai/context.ts')
 const { collectPageSamples } = await vite.ssrLoadModule('/src/lib/ai/plan-request.ts')
 const { generateAiGroupingPlan, normalizeAiGroupingPlan, applyAiGroupingPlan } =
@@ -427,7 +427,7 @@ test('Gemini testing and AI grouping use the same bare model ID and endpoint wit
     Response.json({ choices: [{ message: { content: '{"groups":[],"ungroupedTabIds":[12]}' } }] }),
   )
   const model = 'models/' + DEFAULT_GEMINI_AI_GROUPING_MODEL
-  const settings = { ...(await getAiGroupingSettings()), ...testConfig, model, enabled: true, sendPageContext: false }
+  const settings = { ...(await getAiGroupingSettings()), ...testConfig, model, enabled: true, readPageContext: false }
   assert.equal((await checkConnection({ model })).ok, true)
   assert.equal((await generateAiGroupingPlan(settings)).checked, 2)
   assert.equal(request.mock.callCount(), 2)
@@ -681,7 +681,7 @@ test('built-in checks never download or call a provider and always close the mod
   assert.equal(fetch.mock.callCount(), 0)
 })
 
-test('AI defaults to pairs, preserves configured models, and page access requires exact opt-in', async () => {
+test('an old per-site opt-in does not enable reading all eligible pages', async () => {
   const defaults = await getAiGroupingSettings()
   assert.equal(defaults.model, 'gpt-6-luna')
   assert.equal(defaults.groupMinTabs, 2)
@@ -698,20 +698,22 @@ test('AI defaults to pairs, preserves configured models, and page access require
   })
   const settings = await getAiGroupingSettings()
   assert.equal(settings.model, 'gpt-4.1-mini')
-  assert.deepEqual(settings.articleOrigins, [origin])
+  assert.equal(settings.readPageContext, false)
   assert.equal(settings.groupMinTabs, 2)
   const tab = { id: 7, url: origin + '/post?a=b', groupId: -1 }
-  assert.equal(isArticleCandidate(tab, settings), true)
+  assert.equal(isArticleCandidate(tab, settings), false)
+  await commitOptions({ ai: { readPageContext: true } })
+  const enabled = await getAiGroupingSettings()
+  assert.equal(isArticleCandidate(tab, enabled), true)
+  assert.equal(isArticleCandidate({ ...tab, url: 'https://another.example.org/news' }, enabled), true)
   for (const extra of [
     { discarded: true },
     { incognito: true },
     { frozen: true },
     { groupId: 0 },
     { status: 'loading' },
-    { url: origin + ':8080/post' },
-    { url: origin + '.example.org/post' },
   ]) {
-    assert.equal(isArticleCandidate({ ...tab, ...extra }, settings), false)
+    assert.equal(isArticleCandidate({ ...tab, ...extra }, enabled), false)
   }
   for (const url of [
     'chrome://settings',
@@ -731,20 +733,19 @@ test('AI defaults to pairs, preserves configured models, and page access require
     url: tab.url,
     context: { description: 'Contact name@example.org', headings: ['1', '2', '3', '4'], excerpt: '长'.repeat(500) },
   }
-  const context = contextForTab(tab, settings, sample)
+  const context = contextForTab(tab, enabled, sample)
   assert.equal(context.excerpt.length, 320)
   assert.deepEqual(context.headings, ['1', '2', '3'])
   assert.doesNotMatch(context.description, /name@/)
-  assert.equal(contextForTab({ ...tab, url: origin + '/new' }, settings, sample), undefined)
-  assert.equal(contextForTab(tab, { ...settings, articleOrigins: [] }, sample), undefined)
+  assert.equal(contextForTab({ ...tab, url: origin + '/new' }, enabled, sample), undefined)
+  assert.equal(contextForTab(tab, settings, sample), undefined)
 })
 
-test('revoked permission, restricted sites and discarded tabs never trigger document sampling', async () => {
+test('all-site access reads multiple eligible sites and skips restricted and discarded tabs', async () => {
   const settings = {
     ...(await getAiGroupingSettings()),
     enabled: true,
-    sendPageContext: true,
-    articleOrigins: ['https://example.com'],
+    readPageContext: true,
   }
   chrome.windows = { getLastFocused: async () => ({ id: 1 }) }
   chrome.tabs = {
@@ -756,22 +757,26 @@ test('revoked permission, restricted sites and discarded tabs never trigger docu
     ],
   }
   const origins = []
+  let allowed = false
   chrome.permissions = {
     contains: async (request) => {
       origins.push(request.origins)
-      return false
+      return allowed
     },
   }
-  let reads = 0
+  const reads = []
   chrome.scripting = {
-    executeScript: async () => {
-      reads++
-      return []
+    executeScript: async ({ target }) => {
+      reads.push(target.tabId)
+      return [{ result: { description: 'A description', headings: [] } }]
     },
   }
   assert.deepEqual(await collectPageSamples(settings), [])
-  assert.deepEqual(origins, [['https://example.com/*']])
-  assert.equal(reads, 0)
+  assert.deepEqual(origins, [PAGE_CONTEXT_ORIGINS])
+  assert.deepEqual(reads, [])
+  allowed = true
+  assert.deepEqual((await collectPageSamples(settings)).map((sample) => sample.tabId), [1, 4])
+  assert.deepEqual(reads, [1, 4])
 })
 
 test('26-tab OpenAI request uses sanitized samples, short IDs, strict output and an independent AI minimum', async (t) => {
@@ -779,8 +784,7 @@ test('26-tab OpenAI request uses sanitized samples, short IDs, strict output and
     ...(await getAiGroupingSettings()),
     enabled: true,
     apiKey: 'demo',
-    sendPageContext: true,
-    articleOrigins: ['https://docs.example.org'],
+    readPageContext: true,
     includeGroupedTabs: true,
   }
   const tabs = Array.from({ length: 26 }, (_, i) => ({
@@ -794,6 +798,7 @@ test('26-tab OpenAI request uses sanitized samples, short IDs, strict output and
   chrome.windows = { getLastFocused: async () => ({ id: 78122 }) }
   chrome.tabs = { query: async () => tabs }
   chrome.tabGroups = { query: async () => [{ id: 17, title: 'Development' }] }
+  chrome.permissions = { contains: async () => true }
   const request = t.mock.method(globalThis, 'fetch', async () =>
     Response.json({
       id: 'chatcmpl-demo',
@@ -817,11 +822,12 @@ test('26-tab OpenAI request uses sanitized samples, short IDs, strict output and
   )
   const result = await generateAiGroupingPlan(settings, [
     { tabId: tabs[6].id, url: tabs[6].url, context: { excerpt: 'article content', description: 'useful title' } },
-    { tabId: tabs[7].id, url: tabs[7].url, context: { excerpt: 'PRIVATE EXCERPT' } },
+    { tabId: tabs[7].id, url: tabs[7].url, context: { excerpt: 'second domain excerpt' } },
+    { tabId: tabs[8].id, url: 'https://elsewhere.example.org/', context: { excerpt: 'STALE EXCERPT' } },
   ])
   assert.equal(result.checked, 26)
-  assert.equal(result.excerpts, 1)
-  assert.equal(result.contexts, 1)
+  assert.equal(result.excerpts, 2)
+  assert.equal(result.contexts, 2)
   assert.deepEqual(result.plan.groups[0].tabIds, [9000006, 9000007])
   assert.equal(result.plan.ungroupedTabIds.length, 24)
   const [url, init] = request.mock.calls[0].arguments
@@ -836,11 +842,16 @@ test('26-tab OpenAI request uses sanitized samples, short IDs, strict output and
   assert.deepEqual(schema.schema.properties.groups.items.required, ['title', 'color', 'tabIds', 'reason'])
   const prompt = body.messages.at(-1).content
   assert.match(prompt, /article content/)
-  assert.doesNotMatch(prompt, /PRIVATE EXCERPT|never-send|#token|9000006|78122/)
+  assert.match(prompt, /second domain excerpt/)
+  assert.doesNotMatch(prompt, /STALE EXCERPT|never-send|#token|9000006|78122/)
   assert.match(prompt, /at least 2 distinct/)
-  const excluded = await generateAiGroupingPlan({ ...settings, includeGroupedTabs: false, sendUrls: false })
+  chrome.permissions.contains = async () => false
+  const excluded = await generateAiGroupingPlan({ ...settings, includeGroupedTabs: false, sendUrls: false }, [
+    { tabId: tabs[6].id, url: tabs[6].url, context: { excerpt: 'REVOKED EXCERPT' } },
+  ])
   assert.equal(excluded.checked, 20)
-  assert.doesNotMatch(JSON.parse(request.mock.calls.at(-1).arguments[1].body).messages.at(-1).content, /\/guide/)
+  assert.equal(excluded.contexts, 0)
+  assert.doesNotMatch(JSON.parse(request.mock.calls.at(-1).arguments[1].body).messages.at(-1).content, /\/guide|REVOKED EXCERPT/)
 })
 
 test('AI separates windows before counting tabs, discards invented IDs and skips model/key rotation for too few tabs', async (t) => {

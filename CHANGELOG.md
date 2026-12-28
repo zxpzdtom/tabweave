@@ -4,6 +4,18 @@
 
 All notable changes to TabWeave are recorded here.
 
+## 0.9.3 - 2026-12-28
+
+### 中文
+
+- 「参考网页正文」改为总开关。手动运行 AI 整理时可参考符合条件的网页。升级后如需使用，请重新开启并授权。
+- 新增「测试正文提取」，可选择多个已打开的网页，在本机查看页面简介、小标题和正文摘录。
+
+### English
+
+- Turn on “Use page content” to include eligible pages when you run AI grouping. After updating, turn it on again and grant website access to use it.
+- Choose “Test article extraction” to preview descriptions, headings, and article excerpts from the open tabs you select on your device.
+
 ## 0.9.2 - 2026-12-28
 
 ### 中文

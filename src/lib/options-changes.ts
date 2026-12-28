@@ -8,6 +8,7 @@ import {
   saveAiGroupingSettings,
 } from './storage'
 import { DEFAULT_AI_GROUPING_MODELS } from './constants'
+import { hasPageContextPermission, PAGE_CONTEXT_ORIGINS } from './ai/context'
 import {
   queryTabsByScope,
   sortCurrentWindowGroupsByRuleOrder,
@@ -95,6 +96,10 @@ export function groupEffects(
 }
 
 async function commit(changes: OptionsChanges) {
+  const inExtension = typeof chrome !== 'undefined' && Boolean(chrome.runtime?.id)
+  if (inExtension && changes.ai?.readPageContext === true && !(await hasPageContextPermission())) {
+    throw new Error('Website access was not granted')
+  }
   const prefs = await getPreferences()
   const next = { ...prefs, ...changes.preferences }
   const migrating = prefs.syncRules !== next.syncRules
@@ -127,6 +132,9 @@ async function commit(changes: OptionsChanges) {
       },
       next.languageMode,
     )
+    if (inExtension && patch.readPageContext === false && chrome.permissions?.remove) {
+      await chrome.permissions.remove({ origins: PAGE_CONTEXT_ORIGINS }).catch(() => false)
+    }
   }
   // Storage succeeded. A closed window or disappearing tab must not cause
   // the editor to retry the whole write.

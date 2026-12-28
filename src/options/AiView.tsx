@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import {
   Article,
+  Flask,
   Stack,
   CheckCircle,
   OpenAiLogo,
@@ -34,13 +35,12 @@ import { type Settings } from './useSettings'
 import { choiceKeys } from './choiceKeys'
 import { AiPromptEditor } from './AiPromptEditor'
 import { AiConnectionTest } from './AiConnectionTest'
-import { ArticleSites, AiPreview } from './AiGroupingActions'
+import { ArticleExtractionPreview, AiPreview } from './AiGroupingActions'
 import { AiKeyFields } from './AiKeyFields'
 
 export function AiView({ settings, onApplied }: { settings: Settings; onApplied: () => void }) {
   const { t, ai: aiGroupingSettings, change } = settings
-  const [sitesOpen, setSitesOpen] = useState(false)
-  const siteCount = aiGroupingSettings.sendPageContext ? aiGroupingSettings.articleOrigins.length : 0
+  const [articlePreviewOpen, setArticlePreviewOpen] = useState(false)
   const [editorOpen, setEditorOpen] = useState(false)
   const aiProviders: Array<{
     value: AiGroupingProvider
@@ -134,30 +134,32 @@ export function AiView({ settings, onApplied }: { settings: Settings; onApplied:
           }
         />
         <IosListRow
-          isLast
           icon={
-            <IosGlyphWell tinted={siteCount > 0}>
-              <Article size={15} weight={siteCount ? 'fill' : 'regular'} />
+            <IosGlyphWell tinted={aiGroupingSettings.readPageContext}>
+              <Article size={15} weight={aiGroupingSettings.readPageContext ? 'fill' : 'regular'} />
             </IosGlyphWell>
           }
           title={t.aiArticles}
           description={t.aiArticlesHelp}
           control={
-            <IosButton variant="tinted" onClick={() => setSitesOpen(true)}>
-              {siteCount ? t.selectedSites.replace('{count}', String(siteCount)) : t.pickSites}
-            </IosButton>
+            <IosSwitch
+              checked={aiGroupingSettings.readPageContext}
+              ariaLabel={t.aiArticles}
+              onChange={(readPageContext) => updateAiGroupingSettings({ readPageContext })}
+            />
           }
         />
-      </IosGroupedSection>
-      {sitesOpen && (
-        <ArticleSites
-          settings={settings}
-          dismiss={() => setSitesOpen(false)}
-          onDone={(articleOrigins) => {
-            updateAiGroupingSettings({ articleOrigins, sendPageContext: articleOrigins.length > 0 })
-            setSitesOpen(false)
-          }}
+        <IosListRow
+          isLast
+          icon={<IosGlyphWell><Flask size={15} weight="duotone" /></IosGlyphWell>}
+          title={t.articlePreview}
+          description={t.articlePreviewHelp}
+          chevron
+          onClick={() => setArticlePreviewOpen(true)}
         />
+      </IosGroupedSection>
+      {articlePreviewOpen && (
+        <ArticleExtractionPreview t={t} dismiss={() => setArticlePreviewOpen(false)} />
       )}
 
       <IosGroupedSection header={t.aiProvider}>

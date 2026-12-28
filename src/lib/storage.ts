@@ -1,5 +1,4 @@
 import { DEFAULT_AI_GROUPING_MODELS, DEFAULT_AI_GROUPING_SETTINGS, DEFAULT_PREFERENCES, DEFAULT_RULES, GROUP_COLORS, LEGACY_GEMINI_AI_GROUPING_MODEL, STORAGE_KEYS, getDefaultAiGroupingPrompt, isDefaultAiGroupingPrompt } from './constants'
-import { articleOrigin } from './ai/context'
 import type { AiGroupingSettings, AutoGroupRule, HibernateResult, LanguageMode, Preferences, SessionSnapshot, SnoozeItem } from './types'
 
 const hasChromeStorage = () => typeof chrome !== 'undefined' && Boolean(chrome.storage)
@@ -23,6 +22,8 @@ type LegacyPreferences = Partial<Preferences> & {
 type LegacyAiGroupingSettings = Partial<AiGroupingSettings> & {
   minTabs?: number
   outputLanguage?: LanguageMode
+  sendPageContext?: boolean
+  articleOrigins?: string[]
 }
 
 function normalizePreferences(preferences?: LegacyPreferences): Preferences {
@@ -69,6 +70,9 @@ function normalizeAiGroupingSettings(settings?: LegacyAiGroupingSettings, lang: 
   const currentSettings: Partial<AiGroupingSettings> = { ...(settings ?? {}) }
   delete (currentSettings as LegacyAiGroupingSettings).minTabs
   delete (currentSettings as LegacyAiGroupingSettings).outputLanguage
+  // Earlier opt-in covered only individual sites. All-site access requires a new opt-in.
+  delete (currentSettings as LegacyAiGroupingSettings).sendPageContext
+  delete (currentSettings as LegacyAiGroupingSettings).articleOrigins
   return {
     ...DEFAULT_AI_GROUPING_SETTINGS,
     ...currentSettings,
@@ -77,9 +81,7 @@ function normalizeAiGroupingSettings(settings?: LegacyAiGroupingSettings, lang: 
     models: { ...models, [provider]: model },
     apiKeys,
     apiKey: apiKeys[provider] ?? settings?.apiKey ?? DEFAULT_AI_GROUPING_SETTINGS.apiKey,
-    articleOrigins: Array.isArray(settings?.articleOrigins)
-      ? [...new Set(settings.articleOrigins.filter((origin) => typeof origin === 'string' && articleOrigin(origin) === origin))]
-      : [],
+    readPageContext: settings?.readPageContext === true,
     groupMinTabs: typeof minimum === 'number' && Number.isInteger(minimum)
       ? Math.max(2, Math.min(30, minimum))
       : DEFAULT_AI_GROUPING_SETTINGS.groupMinTabs,

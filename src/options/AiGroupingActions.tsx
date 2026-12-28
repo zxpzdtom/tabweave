@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { CircleNotch, Sparkle, X } from '@phosphor-icons/react'
 import { ChromeGroupPill, IosButton } from '../components/options-ui'
 import { prepareChromeBuiltInAi } from '../lib/ai/chrome-built-in'
-import { articleOrigin, sitePattern } from '../lib/ai/context'
+import { isReadableArticleTab, MAX_PAGE_SAMPLES, promptUrl, sitePattern, type PageSample } from '../lib/ai/context'
 import { getBaseUrl } from '../lib/ai/provider'
-import { planCoverage, requestAiPlan } from '../lib/ai/plan-request'
+import { planCoverage, readPageSamples, requestAiPlan } from '../lib/ai/plan-request'
 import { queryTabsByScope } from '../lib/grouping'
 import type { AiGroupingPlan } from '../lib/types'
 import { Modal } from './Modal'
@@ -26,16 +26,17 @@ function ReviewDialog({
   children: ReactNode
   locked?: boolean
 }) {
+  const titleId = useId()
   return (
     <Modal
-      titleId="ai-review"
+      titleId={titleId}
       onDismiss={() => {
         if (!locked) dismiss()
       }}
       className="opt-ai-review"
     >
       <header className="flex shrink-0 items-center justify-between gap-2 px-5 pt-4 pb-2">
-        <h2 id="ai-review" className="text-[16px] font-semibold">
+        <h2 id={titleId} className="text-[16px] font-semibold">
           {title}
         </h2>
         <IosButton iconOnly aria-label={t.close} disabled={locked} onClick={dismiss}>
@@ -55,102 +56,144 @@ function ReviewDialog({
   )
 }
 
-export function ArticleSites({
-  settings,
+export function ArticleExtractionPreview({
+  t,
   dismiss,
-  onDone,
 }: {
-  settings: Settings
+  t: Settings['t']
   dismiss: () => void
-  onDone: (sites: string[]) => void
 }) {
-  const { ai, t } = settings
-  const [open, setOpen] = useState<chrome.tabs.Tab[]>([])
+  const [tabs, setTabs] = useState<Array<chrome.tabs.Tab & { id: number; url: string }>>([])
+  const [selected, setSelected] = useState<number[]>([])
   const [query, setQuery] = useState('')
-  const sites = new Map<string, chrome.tabs.Tab[]>(ai.articleOrigins.map((site) => [site, []]))
-  for (const tab of open) {
-    const site = articleOrigin(tab.url)
-    if (!site || tab.incognito) continue
-    if (!sites.has(site)) sites.set(site, [])
-    sites.get(site)!.push(tab)
-  }
-  const needle = query.trim().toLowerCase()
-  const visible = [...sites.entries()].filter(
-    ([site, tabs]) =>
-      !needle ||
-      site.toLowerCase().includes(needle) ||
-      tabs.some((tab) => tab.title?.toLowerCase().includes(needle) || tab.url?.toLowerCase().includes(needle)),
-  )
-  const [selected, setSelected] = useState(ai.sendPageContext ? ai.articleOrigins : [])
+  const [loadingTabs, setLoadingTabs] = useState(() => typeof chrome !== 'undefined' && Boolean(chrome.tabs))
+  const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
+  const [samples, setSamples] = useState<PageSample[]>()
+  const selectedTabs = tabs.filter((tab) => selected.includes(tab.id))
+  const sampleById = new Map(samples?.map((sample) => [sample.tabId, sample.context]))
+  const needle = query.trim().toLowerCase()
+  const visible = tabs.filter((tab) => ((tab.title ?? '') + ' ' + tab.url).toLowerCase().includes(needle))
+
   useEffect(() => {
     if (typeof chrome === 'undefined' || !chrome.tabs) return
     let active = true
-    void queryTabsByScope(ai.scope)
-      .then((tabs) => {
-        if (active) setOpen(tabs)
+    void queryTabsByScope('allWindows')
+      .then((open) => {
+        if (active) setTabs(open.filter(isReadableArticleTab))
       })
       .catch(() => {
-        if (active) setError(t.loadFailed)
+        if (active) setError(t.failed)
+      })
+      .finally(() => {
+        if (active) setLoadingTabs(false)
       })
     return () => {
       active = false
     }
-  }, [ai.scope, t.loadFailed])
+  }, [t.failed])
+
+  async function extract() {
+    if (running || !selectedTabs.length) return
+    setRunning(true)
+    setError('')
+    try {
+      const origins = [...new Set(selectedTabs.map((tab) => sitePattern(tab.url)))]
+      if (!(await chrome.permissions.request({ origins }))) {
+        setError(t.articlePreviewDenied)
+        return
+      }
+      setSamples(await readPageSamples(selectedTabs))
+    } catch {
+      setError(t.failed)
+    } finally {
+      setRunning(false)
+    }
+  }
 
   return (
     <ReviewDialog
       t={t}
-      title={t.pickSites}
+      title={t.articlePreview}
       dismiss={dismiss}
+      locked={running}
       action={
-        <IosButton
-          variant="filled"
-          disabled={!sites.size}
-          onClick={() => onDone([...sites.keys()].filter((site) => selected.includes(site)))}
-        >
-          {t.doneLabel}
-        </IosButton>
+        samples ? (
+          <IosButton variant="tinted" onClick={() => setSamples(undefined)}>{t.articlePreviewChoose}</IosButton>
+        ) : (
+          <IosButton variant="filled" disabled={!selected.length || running} onClick={extract} aria-busy={running}>
+            {running ? t.articlePreviewLoading : t.articlePreviewRead.replace('{count}', String(selected.length))}
+          </IosButton>
+        )
       }
     >
-      <p>{t.siteNotice}</p>
-      {error && (
-        <p role="alert" className="text-[var(--ios-red)]">
-          {error}
-        </p>
-      )}
-      {sites.size > 0 && (
-        <div className="sticky top-0 z-10 bg-[var(--ios-bg-elevated)] py-1">
-          <TabSearch t={t} value={query} onChange={setQuery} />
+      {error && <p role="alert" className="text-[var(--ios-red)]">{error}</p>}
+      {samples ? (
+        <div className="space-y-2">
+          {selectedTabs.map((tab) => {
+            const context = sampleById.get(tab.id)
+            return (
+              <article key={tab.id} className="rounded-xl bg-[var(--ios-fill-quaternary)] p-3">
+                <div className="flex items-center gap-2">
+                  <TabLabel title={tab.title ?? ''} url={tab.url} detail={promptUrl(tab.url) ?? tab.url} />
+                </div>
+                {context ? (
+                  <dl className="mt-3 space-y-2 [overflow-wrap:anywhere]">
+                    {context.description && (
+                      <div>
+                        <dt className="font-semibold text-[var(--ios-label)]">{t.articlePreviewDescription}</dt>
+                        <dd>{context.description}</dd>
+                      </div>
+                    )}
+                    {!!context.headings?.length && (
+                      <div>
+                        <dt className="font-semibold text-[var(--ios-label)]">{t.articlePreviewHeadings}</dt>
+                        <dd>
+                          <ul className="list-disc pl-4">
+                            {context.headings.map((heading, index) => <li key={index}>{heading}</li>)}
+                          </ul>
+                        </dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt className="font-semibold text-[var(--ios-label)]">{t.articlePreviewExcerpt}</dt>
+                      <dd>{context.excerpt ?? t.articlePreviewNoExcerpt}</dd>
+                    </div>
+                  </dl>
+                ) : (
+                  <p className="mt-2">{t.articlePreviewUnavailable}</p>
+                )}
+              </article>
+            )
+          })}
         </div>
+      ) : (
+        <>
+          <p>{t.articlePreviewNotice}</p>
+          {tabs.length > 0 && (
+            <div className="sticky top-0 z-10 bg-[var(--ios-bg-elevated)] py-1">
+              <TabSearch t={t} value={query} onChange={setQuery} />
+            </div>
+          )}
+          {!loadingTabs && !visible.length && <p role="status">{needle ? t.noTabsFound : t.articlePreviewEmpty}</p>}
+          <div className="divide-y divide-[var(--ios-separator)]">
+            {visible.map((tab) => {
+              const checked = selected.includes(tab.id)
+              return (
+                <label key={tab.id} className="flex cursor-pointer items-center gap-3 py-2.5">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={running || (!checked && selected.length >= MAX_PAGE_SAMPLES)}
+                    onChange={() => setSelected((current) => checked ? current.filter((id) => id !== tab.id) : [...current, tab.id])}
+                  />
+                  <TabLabel title={tab.title ?? ''} url={tab.url} detail={promptUrl(tab.url) ?? tab.url} />
+                </label>
+              )
+            })}
+          </div>
+        </>
       )}
-      {!visible.length && <p role="status">{needle ? t.noTabsFound : t.noSites}</p>}
-      <div className="divide-y divide-[var(--ios-separator)]">
-        {visible.map(([site, tabs]) => {
-          const tab = tabs.find((tab) => tab.title?.toLowerCase().includes(needle)) ?? tabs[0]
-          return (
-            <label
-              key={site}
-              className="flex cursor-pointer items-center gap-3 py-2.5 text-[13px] text-[var(--ios-label)]"
-              title={site}
-            >
-              <input
-                type="checkbox"
-                checked={selected.includes(site)}
-                onChange={(event) =>
-                  setSelected(event.target.checked ? [...selected, site] : selected.filter((value) => value !== site))
-                }
-              />
-              <TabLabel url={tab?.url ?? site} title={tab?.title || site} detail={site} />
-              {tabs.length > 1 && (
-                <span className="shrink-0 text-xs text-[var(--ios-label-secondary)]">
-                  {t.siteTabs.replace('{count}', String(tabs.length))}
-                </span>
-              )}
-            </label>
-          )
-        })}
-      </div>
     </ReviewDialog>
   )
 }

@@ -1,10 +1,11 @@
 import { queryTabsByScope } from '../grouping'
 import type { AiGroupingSettings } from '../types'
 import {
-  ARTICLE_LIMIT,
   MAX_PAGE_SAMPLES,
-  compactText,
+  hasPageContextPermission,
   isArticleCandidate,
+  isReadableArticleTab,
+  normalizePageContext,
   sitePattern,
   type PageSample,
 } from './context'
@@ -46,7 +47,7 @@ export function sampleDocument(expectedUrl: string) {
 }
 
 async function readPage(tab: chrome.tabs.Tab): Promise<PageSample | undefined> {
-  if (tab.id === undefined || !tab.url) return
+  if (!isReadableArticleTab(tab)) return
   const { id: tabId, url } = tab
   let timeout: ReturnType<typeof setTimeout> | undefined
   try {
@@ -65,16 +66,13 @@ async function readPage(tab: chrome.tabs.Tab): Promise<PageSample | undefined> {
         // Browser build uses top-level await, so load only in an extension UI, never its MV3 worker.
         const { extract } = await import('webxtract')
         const article = await extract(data.html)
-        if (article.isArticle) excerpt = compactText(article.bodyText, ARTICLE_LIMIT)
+        if (article.isArticle) excerpt = article.bodyText ?? undefined
       } catch {
         // Keep useful headings even if the article extractor cannot process this page.
       }
     }
-    return {
-      tabId,
-      url,
-      context: { description: compactText(data.description, 200), headings: data.headings, excerpt },
-    }
+    const context = normalizePageContext({ description: data.description, headings: data.headings, excerpt })
+    return context ? { tabId, url, context } : undefined
   } catch {
     // A tab may have navigated, closed, or lost site access.
     return
@@ -83,16 +81,20 @@ async function readPage(tab: chrome.tabs.Tab): Promise<PageSample | undefined> {
   }
 }
 
-export async function collectPageSamples(settings: AiGroupingSettings): Promise<PageSample[]> {
-  if (!settings.enabled || !settings.sendPageContext || !settings.articleOrigins.length) return []
-  const tabs = await queryTabsByScope(settings.scope)
-  const candidates = tabs.filter((tab) => isArticleCandidate(tab, settings)).slice(0, MAX_PAGE_SAMPLES)
+export async function readPageSamples(tabs: chrome.tabs.Tab[]): Promise<PageSample[]> {
+  const candidates = tabs.filter(isReadableArticleTab).slice(0, MAX_PAGE_SAMPLES)
   const samples: PageSample[] = []
   for (let i = 0; i < candidates.length; i += 5) {
     const results = await Promise.all(candidates.slice(i, i + 5).map(readPage))
     for (const result of results) if (result) samples.push(result)
   }
   return samples
+}
+
+export async function collectPageSamples(settings: AiGroupingSettings): Promise<PageSample[]> {
+  if (!settings.enabled || !settings.readPageContext || !(await hasPageContextPermission())) return []
+  const tabs = await queryTabsByScope(settings.scope)
+  return readPageSamples(tabs.filter((tab) => isArticleCandidate(tab, settings)))
 }
 
 export async function requestAiPlan(settings: AiGroupingSettings) {

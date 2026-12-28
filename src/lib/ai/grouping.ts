@@ -8,7 +8,7 @@ import { consumeAiGroupingApiKey, getAiGroupingSettings, getPreferences, getRule
 import type { AiGroupingPlan, AiGroupingPlanGroup, AiGroupingSettings, AiGroupingTabInput, AutoGroupRule, ChromeGroupColor, Preferences, RuleCondition } from '../types'
 import { isChromeBuiltInAiProvider } from './chrome-built-in'
 import { getBaseUrl, getChatCompletionsUrl, getChatHeaders, getChatModel, getProviderErrorPayload, getTextContent, httpIssue, isLuna } from './provider'
-import { compactText, contextForTab, promptUrl, type PageSample } from './context'
+import { compactText, contextForTab, hasPageContextPermission, promptUrl, type PageSample } from './context'
 
 const AI_REQUEST_TIMEOUT_MS = 45_000
 const GEMINI_REQUEST_TIMEOUT_MS = 75_000
@@ -94,7 +94,8 @@ async function getGroupsForTabs(tabs: chrome.tabs.Tab[]) {
 export async function collectAiGroupingTabs(settings: AiGroupingSettings, samples: PageSample[] = []): Promise<AiGroupingTabInput[]> {
   const tabs = await queryTabsByScope(settings.scope)
   const groupById = await getGroupsForTabs(tabs)
-  const byId = new Map(samples.map(sample => [sample.tabId, sample]))
+  const allowedSamples = settings.readPageContext && samples.length && await hasPageContextPermission() ? samples : []
+  const byId = new Map(allowedSamples.map((sample) => [sample.tabId, sample]))
   return tabs.flatMap((tab) => {
     const input = getTabInput(tab, groupById, settings)
     if (!input) return []

@@ -1,6 +1,6 @@
 # TabWeave Privacy Policy
 
-Last updated: December 27, 2026
+Last updated: December 28, 2026
 
 TabWeave is a Chrome extension for organizing browser tabs into useful tab groups. This policy explains what information TabWeave handles, how it is used, and when it may be shared.
 
@@ -12,9 +12,9 @@ TabWeave may access the following information in Chrome to provide its tab organ
 - Browser history entries when the command search feature is used to search and reopen history results.
 - User-created rules, group preferences, theme and language preferences, hibernation settings, and AI grouping settings.
 - AI provider settings entered by the user, including API keys and model or endpoint configuration.
-- Optional page context for AI grouping from sites you select, including page descriptions, headings, and short article excerpts.
+- Optional page context for AI grouping from eligible open tabs, including page descriptions, headings, and short article excerpts. You can also preview that content locally for tabs you select.
 
-TabWeave does not request cookies or read form field values for grouping. Tab titles, URLs, and page text can contain sensitive information. Avoid selecting private sites.
+TabWeave does not request cookies or read form field values for grouping. Tab titles, URLs, and page text can contain sensitive information. Close pages you want to exclude before running AI grouping with page content enabled.
 
 ## How Information Is Used
 
@@ -34,7 +34,7 @@ TabWeave stores settings in Chrome extension storage:
 
 - General preferences use `chrome.storage.sync`. Rules use `chrome.storage.sync` when rule sync is enabled and `chrome.storage.local` otherwise. A previous copy may remain in the other storage area after switching.
 - Window snapshots and scheduled tab reminders, including the tab addresses needed to reopen them, are stored in `chrome.storage.local`.
-- AI grouping settings, selected sites and API keys are stored in `chrome.storage.local`. Page excerpts are processed in memory and are not saved by the extension.
+- AI grouping settings and API keys are stored in `chrome.storage.local`. Page excerpts are processed in memory and are not saved by the extension.
 
 Chrome may sync data stored in `chrome.storage.sync` through the user's Google account if Chrome sync is enabled. TabWeave does not operate its own account system or backend service.
 
@@ -44,7 +44,7 @@ TabWeave does not sell user data and does not share user data with the developer
 
 When the optional AI grouping feature is enabled and the user runs it with a cloud provider, TabWeave sends selected tab metadata to the AI provider configured by the user. Supported cloud providers include OpenAI, OpenRouter, Google Gemini, or a user-configured OpenAI-compatible endpoint. Depending on the user's settings, this request may include tab titles, domains, URLs, group names, and optional page context. The user's API key is used only to make requests to the selected provider from the extension.
 
-AI grouping omits query strings and fragments from tab URLs. Page reading is off by default. When you select sites and grant access, TabWeave can read up to 40 eligible open pages during each manual AI grouping request. It extracts descriptions, up to three headings and up to 320 characters of article text per page locally. These snippets can be sent to your chosen model along with the tab metadata. Unselect a site to stop reading its pages. Chrome manages the underlying site permissions. Connection tests send a short test message without tab data.
+AI grouping omits query strings and fragments from tab URLs. Page reading is off by default. In version 0.9.3 and later, if you opt in and grant website access, TabWeave can read up to 40 eligible open pages in the grouping scope each time you run AI grouping. Earlier versions read only eligible tabs from the sites you selected and authorized. TabWeave extracts descriptions, up to three headings and up to 320 characters of article text per page locally. These snippets can be sent to your chosen model along with the tab metadata. Turn off the setting and save to stop this use. You can manage the underlying website access in Chrome. The extraction preview in 0.9.3 and later reads only the tabs you select and keeps the results on your device. Connection tests send a short test message without tab data.
 
 If the user selects Chrome built-in AI for AI grouping, TabWeave asks Chrome to process the grouping prompt locally with the browser-managed on-device model when it is available. In that mode, TabWeave does not send the AI grouping prompt to a TabWeave server or to a user-configured cloud AI provider.
 

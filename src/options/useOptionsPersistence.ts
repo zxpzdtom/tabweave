@@ -4,7 +4,7 @@ import { commitOptions, type OptionsChanges, type OptionsData } from '../lib/opt
 import { getAiGroupingSettings, getPreferences, getRules } from '../lib/storage'
 import { applyTheme } from '../lib/theme'
 import { resolveLanguage } from '../lib/i18n'
-import { sitePattern } from '../lib/ai/context'
+import { PAGE_CONTEXT_ORIGINS } from '../lib/ai/context'
 import type { Preferences } from '../lib/types'
 import { rulesSchema } from './config'
 import { draftChanges, changedSections } from './draft'
@@ -152,17 +152,14 @@ export function useOptionsPersistence(notify: Notify) {
     setSaving(true)
     try {
       // Request optional access directly within the user's Save gesture.
-      if (draft.ai.sendPageContext && (changes.ai?.articleOrigins || changes.ai?.sendPageContext)) {
-        const origins = [...new Set(draft.ai.articleOrigins.map(sitePattern))]
-        if (
-          origins.length &&
-          typeof chrome !== 'undefined' &&
-          chrome.runtime?.id &&
-          !(await chrome.permissions.request({ origins }))
-        ) {
-          notify('error', t.siteDenied)
-          return
-        }
+      if (
+        changes.ai?.readPageContext === true &&
+        typeof chrome !== 'undefined' &&
+        chrome.runtime?.id &&
+        !(await chrome.permissions.request({ origins: PAGE_CONTEXT_ORIGINS }))
+      ) {
+        notify('error', t.siteDenied)
+        return
       }
       const result = await send(changes)
       baseline.current = draft
