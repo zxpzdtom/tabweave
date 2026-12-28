@@ -64,6 +64,7 @@ export interface Preferences {
   syncRules: boolean
   autoGroupOnPopupOpen: boolean
   openInSidePanel: boolean
+  openWorkspaceOnNewTab: boolean
   themeMode: ThemeMode
   languageMode: LanguageMode
   uiDensity: UiDensity

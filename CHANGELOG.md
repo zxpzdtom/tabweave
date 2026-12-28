@@ -4,6 +4,16 @@
 
 All notable changes to TabWeave are recorded here.
 
+## 0.9.1 - 2026-12-28
+
+### 中文
+
+- 新标签页默认打开 TabWeave 工作台。在「通用与快捷键」关闭「新标签页打开 TabWeave」并保存后，点击「＋」或按 ⌘T 将打开 Chrome 原生新标签页。
+
+### English
+
+- New tabs open the TabWeave workspace by default. To use Chrome’s New Tab page, turn off “Open TabWeave on new tabs” in General & Shortcuts and save.
+
 ## 0.9.0 - 2026-12-27
 
 ### 中文

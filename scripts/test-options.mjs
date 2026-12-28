@@ -1146,6 +1146,19 @@ test('immediate appearance changes preserve legacy dashboard and popup choices',
   assert.equal(stored.themeMode, 'dark')
 })
 
+test('new tabs use the workspace by default and preserve an imported choice to use Chrome', async () => {
+  await chrome.storage.sync.set({ [STORAGE_KEYS.preferences]: { newTabDashboardEnabled: false } })
+  assert.equal((await getPreferences()).openWorkspaceOnNewTab, true)
+
+  const { preferences } = parseConfig(JSON.stringify({
+    rules: DEFAULT_RULES,
+    preferences: { openWorkspaceOnNewTab: false },
+  }))
+  await commitOptions({ preferences })
+  await commitOptions({ preferences: { themeMode: 'light' } })
+  assert.equal((await getPreferences()).openWorkspaceOnNewTab, false)
+})
+
 for (const syncRules of [false, true]) {
   const destination = syncRules ? 'sync' : 'local'
   test(`failed migration to ${destination} keeps the active rules and can be retried`, async () => {
